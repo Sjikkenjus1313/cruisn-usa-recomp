@@ -2,6 +2,8 @@
 
 **Game release on HOLD.** This repository contains a standalone provenance utility. It cannot build or play the game.
 
+[Read the Windows and Linux testing roadmap](ROADMAP.md) for progress, remaining work and planned quality-of-life improvements.
+
 ## Identify common scaffold lines
 
 With Python 3.9 or later, run this example in a fresh directory containing scaffold.py.
