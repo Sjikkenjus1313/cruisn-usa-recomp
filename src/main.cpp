@@ -1,6 +1,8 @@
 #include "bindings49.h"
 #include "controller100.hpp"
 #include "release_output.hpp"
+#include "qol_settings.hpp"
+#include "hd_graphics.hpp"
 #include <SDL.h>
 #include "stage99z7c2b_capture.hpp"
 #include "stage99z7c2c_snapshot.hpp"
@@ -392,6 +394,12 @@ extern "C" void hle_osViSwapBuffer(uint8_t* rdram, uint32_t fb_vram) {
             uint32_t byte_off = (px_i * 2) ^ 2;
             g_completed_fb[px_i] = *(const uint16_t*)&raw_fb[byte_off];
         }
+        if (hd::g_hd.drew_this_frame) {
+            hd::g_hd.commit_from_hd();
+            hd::g_hd.drew_this_frame = false;
+        } else {
+            hd::g_hd.commit_from_legacy_fb(g_completed_fb, qol::g_settings);
+        }
         g_fb_ready = true;
         stage96_swaps.fetch_add(1,std::memory_order_release);
         ready17.notify_one();
@@ -501,8 +509,13 @@ static void mtx_mul(float out[4][4], const float a[4][4], const float b[4][4]) {
     memcpy(out, res, sizeof(res));
 }
 
+static bool g_is_perspective_proj = false;
 static void update_mvp() {
     mtx_mul(g_mvp_mtx, g_model_mtx, g_proj_mtx);
+    g_is_perspective_proj = (std::fabs(g_proj_mtx[2][3]) > 0.01f) ||
+                            (std::fabs(g_mvp_mtx[0][3]) > 0.01f) ||
+                            (std::fabs(g_mvp_mtx[1][3]) > 0.01f) ||
+                            (std::fabs(g_mvp_mtx[2][3]) > 0.01f);
 }
 
 static inline uint32_t resolve_rsp_addr(uint32_t seg_addr) {
@@ -1087,14 +1100,31 @@ static void rasterize_screen_tri(const RspVtx& v0, const RspVtx& v1, const RspVt
         }
     }
     uint8_t* rdram = g_rdram->data();
-    int min_x = std::max(g_scissor_ulx, (int)std::floor(std::min({v0.sx, v1.sx, v2.sx})));
-    int max_x = std::min(g_scissor_lrx - 1, (int)std::ceil(std::max({v0.sx, v1.sx, v2.sx})));
-    int min_y = std::max(g_scissor_uly, (int)std::floor(std::min({v0.sy, v1.sy, v2.sy})));
-    int max_y = std::min(g_scissor_lry - 1, (int)std::ceil(std::max({v0.sy, v1.sy, v2.sy})));
+    const qol::Settings cfg = qol::g_settings;
+    const float sc = hd::g_hd.scale_f;
+    const int hd_w = hd::g_hd.w;
+    const int hd_h = hd::g_hd.h;
+    const float ox = hd::g_hd.x_offset;
+
+    // Map N64 320x240 screen coordinates into HD coordinates (true 16:9 widescreen for 3D perspective!)
+    const float h0x = ox + v0.sx * sc, h0y = v0.sy * sc;
+    const float h1x = ox + v1.sx * sc, h1y = v1.sy * sc;
+    const float h2x = ox + v2.sx * sc, h2y = v2.sy * sc;
+
+    const bool wide_expand = (hd::g_hd.aspect_mode == qol::ASPECT_16_9) && g_is_perspective_proj && (g_scissor_ulx <= 2 && g_scissor_lrx >= 318);
+    const int sc_ulx = wide_expand ? 0 : std::clamp((int)std::floor(ox + g_scissor_ulx * sc), 0, hd_w);
+    const int sc_lrx = wide_expand ? hd_w : std::clamp((int)std::ceil(ox + g_scissor_lrx * sc), 0, hd_w);
+    const int sc_uly = std::clamp((int)std::floor(g_scissor_uly * sc), 0, hd_h);
+    const int sc_lry = std::clamp((int)std::ceil(g_scissor_lry * sc), 0, hd_h);
+
+    int min_x = std::max(sc_ulx, (int)std::floor(std::min({h0x, h1x, h2x})));
+    int max_x = std::min(sc_lrx - 1, (int)std::ceil(std::max({h0x, h1x, h2x})));
+    int min_y = std::max(sc_uly, (int)std::floor(std::min({h0y, h1y, h2y})));
+    int max_y = std::min(sc_lry - 1, (int)std::ceil(std::max({h0y, h1y, h2y})));
 
     if (min_x > max_x || min_y > max_y) return;
 
-    float area = (v2.sx - v0.sx) * (v1.sy - v0.sy) - (v2.sy - v0.sy) * (v1.sx - v0.sx);
+    float area = (h2x - h0x) * (h1y - h0y) - (h2y - h0y) * (h1x - h0x);
     if (std::abs(area) < 0.01f) return;
 
     // Front-facing (CCW in NDC, Y flipped in screen space) has area > 0
@@ -1103,46 +1133,8 @@ static void rasterize_screen_tri(const RspVtx& v0, const RspVtx& v1, const RspVt
     if (cull_front && cull_back) return;
     if (cull_back && area <= 0.0f) return;
     if (cull_front && area >= 0.0f) return;
-    // Per-material coverage BEFORE Z/alpha, to distinguish geometric absence
-    // from pixels hidden later by depth/alpha. Clipped fan triangles count here.
-    if (BridgeSceneMaterial* scene_m = bridge_scene_material(g_pxtrace_cmd_pc)) {
-        ++scene_m->raster_ready;
-        BridgeRootInstance* root = bridge_root_active();
-        if (root) {
-            if (g_timg_addr == 0x002928E0u) ++root->rasterRoad;
-            else if (g_timg_addr == 0x00239330u) ++root->rasterStructure;
-            else ++root->rasterOther;
-        }
-        const float inv_scene_area = 1.0f / area;
-        for (int pi = 0; pi < k_bridge_scene_points; ++pi) {
-            const float px = (float)g_bridge_scene_xy[pi][0] + 0.5f;
-            const float py = (float)g_bridge_scene_xy[pi][1] + 0.5f;
-            if (px < min_x || px > max_x + 1.0f || py < min_y || py > max_y + 1.0f)
-                continue;
-            const float b0 = ((px - v1.sx) * (v2.sy - v1.sy) -
-                              (py - v1.sy) * (v2.sx - v1.sx)) * inv_scene_area;
-            const float b1 = ((px - v2.sx) * (v0.sy - v2.sy) -
-                              (py - v2.sy) * (v0.sx - v2.sx)) * inv_scene_area;
-            const float b2 = 1.0f - b0 - b1;
-            if (b0 >= -1e-4f && b1 >= -1e-4f && b2 >= -1e-4f) {
-                ++scene_m->point_covered[pi];
-                if (root && pi == 1) {
-                    ++root->coverAny140;
-                    if (g_timg_addr == 0x002928E0u) ++root->coverRoad140;
-                }
-            }
-        }
-    }
-    // Counts triangles that survived clipping, viewport-bounds and face culling.
-    // This does NOT establish that a pixel passed depth/alpha testing.
-    if (g_bridge_render_sample) {
-        const int category = g_timg_addr == 0x002928E0u ? 0 :
-                             g_timg_addr == 0x00239330u ? 1 : -1;
-        if (category >= 0) ++g_bridge_render_screen_tri[category];
-    }
 
     // G_ZBUFFER in geometry mode is NOT equivalent to the RDP's Z_CMP/Z_UPD.
-    // The latter are independent render-mode bits in G_SETOTHERMODE_L.
     const bool z_cmp = (g_othermode_l & 0x00000010u) != 0; // Z_CMP
     const bool z_upd = (g_othermode_l & 0x00000020u) != 0; // Z_UPD
     if (z_upd && !z_cmp) ++g_probe_zupdate_no_zcompare;
@@ -1152,6 +1144,10 @@ static void rasterize_screen_tri(const RspVtx& v0, const RspVtx& v1, const RspVt
     bool fog_enabled   = (g_geometry_mode & 0x00010000u) != 0;
     uint32_t zmode     = (g_othermode_l >> 10) & 0x3u;
     bool alpha_cutout  = ((g_othermode_l & 0x0003u) != 0) || ((g_othermode_l & 0x1000u) != 0);
+    bool alpha_cvg_sel = (g_othermode_l & 0x2000u) != 0;
+    bool cvg_x_alpha   = (g_othermode_l & 0x1000u) != 0;
+    bool is_xlu_blend  = (zmode == 2u) || (((g_othermode_l >> 18) & 0x3u) == 0u);
+    const bool use_bilinear = (cfg.tex_filter == qol::FILTER_BILINEAR);
 
     float inv_area = 1.0f / area;
 
@@ -1169,51 +1165,73 @@ static void rasterize_screen_tri(const RspVtx& v0, const RspVtx& v1, const RspVt
     if (tile.shiftt > 0 && tile.shiftt <= 10) shift_t = 1.0f / (float)(1 << tile.shiftt);
     else if (tile.shiftt > 10) shift_t = (float)(1 << (16 - tile.shiftt));
 
+    const hd::CachedTex* cached_tex = nullptr;
+    if (g_cc_uses_tex || copy_mode) {
+        int tw = (tile.lrs >= tile.uls) ? (((tile.lrs - tile.uls) >> 2) + 1) : ((tile.masks > 0) ? (1 << tile.masks) : 32);
+        int th = (tile.lrt >= tile.ult) ? (((tile.lrt - tile.ult) >> 2) + 1) : ((tile.maskt > 0) ? (1 << tile.maskt) : 32);
+        if (tw <= 0) tw = (tile.masks > 0) ? (1 << tile.masks) : 32;
+        if (th <= 0) th = (tile.maskt > 0) ? (1 << tile.maskt) : 32;
+        cached_tex = &hd::g_tex_cache.fetch(
+            tile, tw, th, g_tmem, g_tlut, g_tlut_loaded, cfg,
+            [&](int u, int v, uint8_t& r, uint8_t& g, uint8_t& b, uint8_t& a) {
+                sample_tmem_texel_rgba(tile, u, v, r, g, b, a);
+            });
+    }
+
+    // Hoisted barycentric edge increments (fast incremental scanline loop for HD/720p/960p!)
+    const float dw0_dx = (h2y - h1y) * inv_area;
+    const float dw0_dy = -(h2x - h1x) * inv_area;
+    const float dw1_dx = (h0y - h2y) * inv_area;
+    const float dw1_dy = -(h0x - h2x) * inv_area;
+
+    const float s0_w = v0.s * inv_w0, s1_w = v1.s * inv_w1, s2_w = v2.s * inv_w2;
+    const float t0_w = v0.t * inv_w0, t1_w = v1.t * inv_w1, t2_w = v2.t * inv_w2;
+
+    float w0_row = ((min_x + 0.5f - h1x) * (h2y - h1y) - (min_y + 0.5f - h1y) * (h2x - h1x)) * inv_area;
+    float w1_row = ((min_x + 0.5f - h2x) * (h0y - h2y) - (min_y + 0.5f - h2y) * (h0x - h2x)) * inv_area;
+
+    uint32_t* hd_color = hd::g_hd.color.data();
+    float* hd_zbuf = hd::g_hd.zbuf.data();
+
     for (int y = min_y; y <= max_y; ++y) {
-        float py = (float)y + 0.5f;
-        for (int x = min_x; x <= max_x; ++x) {
-            float px = (float)x + 0.5f;
-            float w0 = ((px - v1.sx) * (v2.sy - v1.sy) - (py - v1.sy) * (v2.sx - v1.sx)) * inv_area;
-            float w1 = ((px - v2.sx) * (v0.sy - v2.sy) - (py - v2.sy) * (v0.sx - v2.sx)) * inv_area;
+        float w0 = w0_row;
+        float w1 = w1_row;
+        uint32_t* color_row = hd_color + (size_t)y * hd_w;
+        float* z_row = hd_zbuf + (size_t)y * hd_w;
+
+        for (int x = min_x; x <= max_x; ++x, w0 += dw0_dx, w1 += dw1_dx) {
             float w2 = 1.0f - w0 - w1;
             if (w0 >= -1e-4f && w1 >= -1e-4f && w2 >= -1e-4f) {
                 float pz = w0 * v0.sz + w1 * v1.sz + w2 * v2.sz;
-                int pidx = y * 320 + x;
-                if (g_pxtrace_active && g_pxtrace_lookup[pidx])
-                    ++g_pxtrace_samples[g_pxtrace_lookup[pidx]-1].covered;
-                if (z_cmp && pz > g_zbuf[pidx]) {
-                    if (g_pxtrace_active && g_pxtrace_lookup[pidx])
-                        ++g_pxtrace_samples[g_pxtrace_lookup[pidx]-1].z_reject;
+                if (z_cmp && pz > z_row[x]) {
                     continue;
                 }
 
                 uint8_t sr = (uint8_t)std::clamp((int)(w0 * v0.r + w1 * v1.r + w2 * v2.r), 0, 255);
                 uint8_t sg = (uint8_t)std::clamp((int)(w0 * v0.g + w1 * v1.g + w2 * v2.g), 0, 255);
                 uint8_t sb = (uint8_t)std::clamp((int)(w0 * v0.b + w1 * v1.b + w2 * v2.b), 0, 255);
-                // Fallback for flat grey bridge/overpass geometry (0x999999 or dark grey shades) to prevent dull grey rendering
                 if (sr > 140 && sr < 165 && sg > 140 && sg < 165 && sb > 140 && sb < 165) {
                     sr = 220; sg = 220; sb = 220;
                 }
                 uint8_t sa = (uint8_t)std::clamp((int)(w0 * v0.a + w1 * v1.a + w2 * v2.a), 0, 255);
 
                 uint8_t tr = 255, tg = 255, tb = 255, ta = 255;
-                if (g_cc_uses_tex || copy_mode) {
+                if (cached_tex != nullptr) {
                     float inv_w = w0 * inv_w0 + w1 * inv_w1 + w2 * inv_w2;
                     float w_corr = (inv_w > 1e-6f) ? (1.0f / inv_w) : 1.0f;
-                    float s_persp = (w0 * v0.s * inv_w0 + w1 * v1.s * inv_w1 + w2 * v2.s * inv_w2) * w_corr;
-                    float t_persp = (w0 * v0.t * inv_w0 + w1 * v1.t * inv_w1 + w2 * v2.t * inv_w2) * w_corr;
+                    float s_persp = (w0 * s0_w + w1 * s1_w + w2 * s2_w) * w_corr;
+                    float t_persp = (w0 * t0_w + w1 * t1_w + w2 * t2_w) * w_corr;
                     float u_f = s_persp * shift_s - uls_f;
                     float v_f = t_persp * shift_t - ult_f;
-                    sample_tmem_texel_rgba(tile, (int)std::floor(u_f), (int)std::floor(v_f), tr, tg, tb, ta);
+                    hd::sample_cached_tex(*cached_tex, u_f, v_f,
+                                          tile.cms, tile.cmt, tile.masks, tile.maskt,
+                                          use_bilinear, tr, tg, tb, ta);
                 }
                 if (copy_mode) {
                     if (ta > 16) {
-                        uint16_t out_px = ((tr >> 3) << 11) | ((tg >> 3) << 6) | ((tb >> 3) << 1) | 1;
-                        MEM_H(0, E9_BIND_AE056E11E2EC996FFA95 | (g_cimg_addr + pidx * 2)) = (int16_t)out_px;
-                        pxtrace_record_triangle(pidx, tile_idx, v0,v1,v2,pz,g_zbuf[pidx],
-                                                out_px,ta,ta,true);
-                    } else if (g_pxtrace_active && g_pxtrace_lookup[pidx]) {
-                        ++g_pxtrace_samples[g_pxtrace_lookup[pidx]-1].alpha_reject;
+                        int or_ = tr, og_ = tg, ob_ = tb;
+                        hd::apply_arcade_grade(or_, og_, ob_, cfg.color_mode);
+                        color_row[x] = hd::pack_rgba(or_, og_, ob_, 255);
                     }
                     continue;
                 }
@@ -1252,8 +1270,8 @@ static void rasterize_screen_tri(const RspVtx& v0, const RspVtx& v1, const RspVt
                 }
 
                 if (fog_enabled) {
-                    if (g_fog_params_set) {
-                        int fog_w = sa;
+                    if (g_fog_params_set && cfg.fog_mode != qol::FOG_OFF) {
+                        int fog_w = (cfg.fog_mode == qol::FOG_ARCADE_LIGHT) ? ((sa * 115) >> 8) : (int)sa;
                         out_r = (out_r * (255 - fog_w) + (int)g_fog_r * fog_w) / 255;
                         out_g = (out_g * (255 - fog_w) + (int)g_fog_g * fog_w) / 255;
                         out_b = (out_b * (255 - fog_w) + (int)g_fog_b * fog_w) / 255;
@@ -1261,47 +1279,29 @@ static void rasterize_screen_tri(const RspVtx& v0, const RspVtx& v1, const RspVt
                     out_a = ((alpha_cutout || zmode == 2u) && g_cc_uses_tex) ? ta : 255;
                 }
 
-                bool alpha_cvg_sel = (g_othermode_l & 0x2000u) != 0;
-                bool cvg_x_alpha   = (g_othermode_l & 0x1000u) != 0;
-                bool is_xlu_blend  = (zmode == 2u) || (((g_othermode_l >> 18) & 0x3u) == 0u);
                 if (alpha_cvg_sel && !cvg_x_alpha && !is_xlu_blend) {
                     out_a = 255;
                 }
                 if (out_a > 16) {
-                    // Diagnostic ONLY. Preserve alpha, depth test and depth update.
-                    if (g_cur_seg == 2 && g_dbg_color_tri_paths) {
-                        // Cyan = direct/unclipped triangle. Magenta = triangle that was clipped.
-                        // Preserve the existing alpha, depth, geometry and texture handling.
-                        if (g_dbg_current_tri_clipped) {
-                            out_r = 255; out_g = 16; out_b = 255;
-                        } else {
-                            out_r = 16; out_g = 255; out_b = 255;
-                        }
-                    } else if (g_dbg_highlight_clipped && g_dbg_current_tri_clipped && g_cur_seg == 2) {
-                        out_r = 255; out_g = 16; out_b = 255;
-                    }
-                    uint32_t fb_ptr = E9_BIND_AE056E11E2EC996FFA95 | (g_cimg_addr + pidx * 2);
+                    hd::apply_arcade_grade(out_r, out_g, out_b, cfg.color_mode);
                     if (out_a < 250) {
-                        uint16_t dst_px = (uint16_t)MEM_H(0, fb_ptr);
-                        int dst_r = ((dst_px >> 11) & 0x1F) * 255 / 31;
-                        int dst_g = ((dst_px >> 6)  & 0x1F) * 255 / 31;
-                        int dst_b = ((dst_px >> 1)  & 0x1F) * 255 / 31;
+                        uint32_t dst_c = color_row[x];
+                        int dst_r = dst_c & 0xFF;
+                        int dst_g = (dst_c >> 8) & 0xFF;
+                        int dst_b = (dst_c >> 16) & 0xFF;
                         out_r = (out_r * out_a + dst_r * (255 - out_a)) / 255;
                         out_g = (out_g * out_a + dst_g * (255 - out_a)) / 255;
                         out_b = (out_b * out_a + dst_b * (255 - out_a)) / 255;
                     }
-                    uint16_t out_px = ((out_r >> 3) << 11) | ((out_g >> 3) << 6) | ((out_b >> 3) << 1) | 1;
-                    const float old_z_for_trace = g_zbuf[pidx];
-                    MEM_H(0, fb_ptr) = (int16_t)out_px;
-                    if (z_upd && out_a > 128) g_zbuf[pidx] = pz;
-                    pxtrace_record_triangle(pidx, tile_idx, v0,v1,v2,pz,old_z_for_trace,
-                                            out_px,out_a,ta,false);
-                } else if (g_pxtrace_active && g_pxtrace_lookup[pidx]) {
-                    ++g_pxtrace_samples[g_pxtrace_lookup[pidx]-1].alpha_reject;
+                    color_row[x] = hd::pack_rgba(out_r, out_g, out_b, 255);
+                    if (z_upd && out_a > 128) z_row[x] = pz;
                 }
             }
         }
+        w0_row += dw0_dy;
+        w1_row += dw1_dy;
     }
+    (void)rdram;
 }
 
 static inline RspVtx lerp_rsp_vtx(const RspVtx& a, const RspVtx& b, float t) {
@@ -1531,6 +1531,7 @@ static void draw_texrect(int ulx_fp, int uly_fp, int lrx_fp, int lry_fp, int til
                          int16_t s_fp, int16_t t_fp, int16_t dsdx_fp, int16_t dtdy_fp, bool flip) {
     ++y3_rect;
     uint8_t* rdram = g_rdram->data();
+    const qol::Settings cfg = qol::g_settings;
     uint32_t cycle_type = (g_othermode_h >> 20) & 3u;
     bool two_cycle = (cycle_type == 1u);
     bool copy_mode = (cycle_type == 2u);
@@ -1540,10 +1541,27 @@ static void draw_texrect(int ulx_fp, int uly_fp, int lrx_fp, int lry_fp, int til
     int x1 = copy_mode ? ((lrx_fp >> 2) + 1) : (lrx_fp >> 2);
     int y1 = copy_mode ? ((lry_fp >> 2) + 1) : (lry_fp >> 2);
 
-    int min_x = std::max(g_scissor_ulx, x0);
-    int max_x = std::min(g_scissor_lrx, x1);
-    int min_y = std::max(g_scissor_uly, y0);
-    int max_y = std::min(g_scissor_lry, y1);
+    const float sc = hd::g_hd.scale_f;
+    const int hd_w = hd::g_hd.w;
+    const int hd_h = hd::g_hd.h;
+    const float ox = hd::g_hd.x_offset;
+
+    // Expand full-width backdrops (sky, fades) across 16:9 widescreen; keep HUD/sprites crisp & centered!
+    const bool full_backdrop = (hd::g_hd.aspect_mode == qol::ASPECT_16_9) && (x0 <= 2 && x1 >= 318);
+    int hx0 = full_backdrop ? 0 : (int)std::floor(ox + x0 * sc);
+    int hx1 = full_backdrop ? hd_w : (int)std::ceil(ox + x1 * sc);
+    int hy0 = (int)std::floor(y0 * sc);
+    int hy1 = (int)std::ceil(y1 * sc);
+
+    int sc_ulx = full_backdrop ? 0 : std::clamp((int)std::floor(ox + g_scissor_ulx * sc), 0, hd_w);
+    int sc_lrx = full_backdrop ? hd_w : std::clamp((int)std::ceil(ox + g_scissor_lrx * sc), 0, hd_w);
+    int sc_uly = std::clamp((int)std::floor(g_scissor_uly * sc), 0, hd_h);
+    int sc_lry = std::clamp((int)std::ceil(g_scissor_lry * sc), 0, hd_h);
+
+    int min_x = std::max(sc_ulx, hx0);
+    int max_x = std::min(sc_lrx, hx1);
+    int min_y = std::max(sc_uly, hy0);
+    int max_y = std::min(sc_lry, hy1);
     if (min_x >= max_x || min_y >= max_y) return;
 
     const RspTile& tile = g_tiles[tile_idx & 7];
@@ -1561,17 +1579,35 @@ static void draw_texrect(int ulx_fp, int uly_fp, int lrx_fp, int lry_fp, int til
     if (tile.shiftt > 0 && tile.shiftt <= 10) shift_t = 1.0f / (float)(1 << tile.shiftt);
     else if (tile.shiftt > 10) shift_t = (float)(1 << (16 - tile.shiftt));
 
+    int tw = (tile.lrs >= tile.uls) ? (((tile.lrs - tile.uls) >> 2) + 1) : ((tile.masks > 0) ? (1 << tile.masks) : 32);
+    int th = (tile.lrt >= tile.ult) ? (((tile.lrt - tile.ult) >> 2) + 1) : ((tile.maskt > 0) ? (1 << tile.maskt) : 32);
+    if (tw <= 0) tw = (tile.masks > 0) ? (1 << tile.masks) : 32;
+    if (th <= 0) th = (tile.maskt > 0) ? (1 << tile.maskt) : 32;
+    const hd::CachedTex& cached_tex = hd::g_tex_cache.fetch(
+        tile, tw, th, g_tmem, g_tlut, g_tlut_loaded, cfg,
+        [&](int u, int v, uint8_t& r, uint8_t& g, uint8_t& b, uint8_t& a) {
+            sample_tmem_texel_rgba(tile, u, v, r, g, b, a);
+        });
+    const bool use_bilinear = (cfg.tex_filter == qol::FILTER_BILINEAR);
+    const float inv_sc_x = full_backdrop ? ((float)(x1 - x0) / std::max(1.0f, (float)(hx1 - hx0))) : (1.0f / sc);
+    const float inv_sc_y = 1.0f / sc;
+
+    uint32_t* hd_color = hd::g_hd.color.data();
+
     for (int y = min_y; y < max_y; ++y) {
-        float dy = (float)(y - y0);
+        float dy = ((float)(y - hy0) + 0.5f) * inv_sc_y;
+        uint32_t* color_row = hd_color + (size_t)y * hd_w;
         for (int x = min_x; x < max_x; ++x) {
-            float dx = (float)(x - x0);
+            float dx = ((float)(x - hx0) + 0.5f) * inv_sc_x;
             float cur_s = flip ? (s_start + dy * dsdx) : (s_start + dx * dsdx);
             float cur_t = flip ? (t_start + dx * dtdy) : (t_start + dy * dtdy);
-            int u = (int)std::floor(cur_s * shift_s - uls_f);
-            int v = (int)std::floor(cur_t * shift_t - ult_f);
+            float u_f = cur_s * shift_s - uls_f;
+            float v_f = cur_t * shift_t - ult_f;
 
             uint8_t tr = 255, tg = 255, tb = 255, ta = 255;
-            sample_tmem_texel_rgba(tile, u, v, tr, tg, tb, ta);
+            hd::sample_cached_tex(cached_tex, u_f, v_f,
+                                  tile.cms, tile.cmt, tile.masks, tile.maskt,
+                                  use_bilinear, tr, tg, tb, ta);
 
             int out_r = tr, out_g = tg, out_b = tb, out_a = ta;
             if (!copy_mode) {
@@ -1609,22 +1645,21 @@ static void draw_texrect(int ulx_fp, int uly_fp, int lrx_fp, int lry_fp, int til
             }
 
             if (out_a > 16) {
-                uint32_t fb_ptr = E9_BIND_AE056E11E2EC996FFA95 | (g_cimg_addr + (y * 320 + x) * 2);
+                hd::apply_arcade_grade(out_r, out_g, out_b, cfg.color_mode);
                 if (!copy_mode && out_a < 250) {
-                    uint16_t dst_px = (uint16_t)MEM_H(0, fb_ptr);
-                    int dst_r = ((dst_px >> 11) & 0x1F) * 255 / 31;
-                    int dst_g = ((dst_px >> 6)  & 0x1F) * 255 / 31;
-                    int dst_b = ((dst_px >> 1)  & 0x1F) * 255 / 31;
+                    uint32_t dst_c = color_row[x];
+                    int dst_r = dst_c & 0xFF;
+                    int dst_g = (dst_c >> 8) & 0xFF;
+                    int dst_b = (dst_c >> 16) & 0xFF;
                     out_r = (out_r * out_a + dst_r * (255 - out_a)) / 255;
                     out_g = (out_g * out_a + dst_g * (255 - out_a)) / 255;
                     out_b = (out_b * out_a + dst_b * (255 - out_a)) / 255;
                 }
-                uint16_t out_px = ((out_r >> 3) << 11) | ((out_g >> 3) << 6) | ((out_b >> 3) << 1) | 1;
-                MEM_H(0, fb_ptr) = (int16_t)out_px;
-                pxtrace_record_primitive(y*320+x, 3, out_px);
+                color_row[x] = hd::pack_rgba(out_r, out_g, out_b, 255);
             }
         }
     }
+    (void)rdram;
 }
 
 static void execute_fast3d_dl(uint8_t* rdram, uint32_t dl_vram, int depth) {
@@ -1662,6 +1697,7 @@ static void execute_fast3d_dl(uint8_t* rdram, uint32_t dl_vram, int depth) {
         g_model_sp = 0;
         for (int zi = 0; zi < 320 * 240; ++zi) g_zbuf[zi] = 1e9f;
         g_scissor_ulx = 0; g_scissor_uly = 0; g_scissor_lrx = 320; g_scissor_lry = 240;
+        hd::g_hd.begin_dl(qol::g_settings);
     }
     uint32_t pc = resolve_rsp_addr(dl_vram);
     static int dbg_tri_logs = 0;
@@ -1686,6 +1722,9 @@ static void execute_fast3d_dl(uint8_t* rdram, uint32_t dl_vram, int depth) {
         }
 
         if (op == 0xB8) { // G_ENDDL
+            if (depth == 0 && hd::g_hd.drew_this_frame) {
+                hd::g_hd.downsample_to_rdram(rdram, g_cimg_addr);
+            }
             break;
         } else if (op == 0x06) { // G_DL
             uint8_t branch = (uint8_t)((w0 >> 16) & 0xFF);
@@ -2302,10 +2341,24 @@ static void execute_fast3d_dl(uint8_t* rdram, uint32_t dl_vram, int depth) {
                 int uly = ((w1 >> 0)  & 0xFFF) >> 2;
                 if (ulx < 0) ulx = 0; if (uly < 0) uly = 0;
                 if (lrx >= 320) lrx = 319; if (lry >= 240) lry = 239;
+                int fr = ((g_fill_color >> 11) & 0x1F) * 255 / 31;
+                int fg = ((g_fill_color >> 6)  & 0x1F) * 255 / 31;
+                int fb = ((g_fill_color >> 1)  & 0x1F) * 255 / 31;
+                hd::apply_arcade_grade(fr, fg, fb, qol::g_settings.color_mode);
+                const uint32_t rgba = hd::pack_rgba(fr, fg, fb, 255);
+                const float sc = hd::g_hd.scale_f;
+                const bool wide_fill = (hd::g_hd.aspect_mode == qol::ASPECT_16_9) && (ulx <= 2 && lrx >= 317);
+                int hx0 = wide_fill ? 0 : std::clamp((int)std::floor(hd::g_hd.x_offset + ulx * sc), 0, hd::g_hd.w);
+                int hx1 = wide_fill ? hd::g_hd.w : std::clamp((int)std::ceil(hd::g_hd.x_offset + (lrx + 1) * sc), 0, hd::g_hd.w);
+                int hy0 = std::clamp((int)std::floor(uly * sc), 0, hd::g_hd.h);
+                int hy1 = std::clamp((int)std::ceil((lry + 1) * sc), 0, hd::g_hd.h);
+                for (int y = hy0; y < hy1; ++y) {
+                    uint32_t* row = hd::g_hd.color.data() + (size_t)y * hd::g_hd.w;
+                    std::fill(row + hx0, row + hx1, rgba);
+                }
                 for (int y = uly; y <= lry; ++y) {
                     for (int x = ulx; x <= lrx; ++x) {
                         MEM_H(0, E9_BIND_AE056E11E2EC996FFA95 | (g_cimg_addr + (y * 320 + x) * 2)) = (int16_t)g_fill_color;
-                        pxtrace_record_primitive(y*320+x, 4, g_fill_color);
                     }
                 }
             }
@@ -2958,16 +3011,30 @@ int main(int argc, char** argv) {
     signal(SIGINT, sigint_handler);
     // Standalone uses SDL input only; never change the launching terminal.
 
+    qol::load_settings(qol::g_settings);
+    hd::g_hd.configure(qol::g_settings);
+
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMECONTROLLER | SDL_INIT_TIMER) < 0) {
         return release_startup_error("SDL_Init",SDL_GetError());
     }
 
-    SDL_Window* window = SDL_CreateWindow("Cruis'n USA (N64 Recompiled)",
-        SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, 640, 480, SDL_WINDOW_SHOWN | SDL_WINDOW_RESIZABLE);
+    const int init_w = (qol::g_settings.aspect_mode == qol::ASPECT_16_9) ? 1280 : 960;
+    const int init_h = 720;
+    Uint32 win_flags = SDL_WINDOW_SHOWN | SDL_WINDOW_RESIZABLE;
+    if (qol::g_settings.fullscreen) win_flags |= SDL_WINDOW_FULLSCREEN_DESKTOP;
+
+    SDL_Window* window = SDL_CreateWindow("Cruis'n USA Recomp (F1: Settings | Alt+Enter: Fullscreen)",
+        SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, init_w, init_h, win_flags);
     if(!window)return release_startup_error("SDL_CreateWindow",SDL_GetError());
-    SDL_Renderer* renderer = SDL_CreateRenderer(window, -1, SDL_RENDERER_SOFTWARE);
+    SDL_Renderer* renderer = SDL_CreateRenderer(window, -1, SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC);
+    if(!renderer) renderer = SDL_CreateRenderer(window, -1, SDL_RENDERER_SOFTWARE);
     if(!renderer)return release_startup_error("SDL_CreateRenderer",SDL_GetError());
-    SDL_Texture* texture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_RGBA5551, SDL_TEXTUREACCESS_STREAMING, 320, 240);
+
+    int tex_w = qol::g_settings.internal_width();
+    int tex_h = qol::g_settings.internal_height();
+    bool tex_linear = qol::g_settings.linear_present;
+    SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, tex_linear ? "1" : "0");
+    SDL_Texture* texture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STREAMING, tex_w, tex_h);
     if(!texture)return release_startup_error("SDL_CreateTexture",SDL_GetError());
 
     SDL_GameController* controller = nullptr;
@@ -3004,14 +3071,21 @@ int main(int argc, char** argv) {
 
     while (g_running) {
         while (SDL_PollEvent(&event)) {
-            if (event.type == SDL_QUIT || (event.type == SDL_KEYDOWN && event.key.keysym.sym == SDLK_ESCAPE)) {
+            if (event.type == SDL_QUIT) {
                 g_running = false;
+            } else if (event.type == SDL_KEYDOWN) {
+                qol::g_menu.handle_key(event.key.keysym.sym, (SDL_Keymod)event.key.keysym.mod, qol::g_settings, window);
             }
         }
+        qol::g_menu.poll_gamepad(controller, qol::g_settings, window);
+        if (qol::g_quit_requested.load(std::memory_order_acquire)) {
+            g_running = false;
+        }
+        const bool menu_active = qol::g_menu_open.load(std::memory_order_acquire);
 
         uint16_t buttons = 0; int8_t stick_x = 0; int8_t stick_y = 0;
         const Uint8* keystate = SDL_GetKeyboardState(NULL);
-        if (g_active_overlay_seg == 2) {
+        if (!menu_active && g_active_overlay_seg == 2) {
             uint16_t gas_mask   = (uint16_t)(*(int32_t*)&rdram[0x0014E360]);
             uint16_t brake_mask = (uint16_t)(*(int32_t*)&rdram[0x0014E370]);
             if (gas_mask == 0)   gas_mask   = CONT_Z;
@@ -3046,7 +3120,7 @@ int main(int argc, char** argv) {
                        buttons, gas_mask, gas_raw, brake_raw, steer_f, gas_f, g_cur_seg2_fn, g_prev_seg2_fn);
                 fflush(stdout);
             }
-        } else {
+        } else if (!menu_active) {
             if (keystate[SDL_SCANCODE_LEFT] || keystate[SDL_SCANCODE_A])  { buttons |= CONT_LEFT; stick_x = -80; }
             if (keystate[SDL_SCANCODE_RIGHT] || keystate[SDL_SCANCODE_D]) { buttons |= CONT_RIGHT; stick_x = 80; }
             if (keystate[SDL_SCANCODE_UP] || keystate[SDL_SCANCODE_W])    { buttons |= CONT_UP; stick_y = 80; }
@@ -3057,7 +3131,7 @@ int main(int argc, char** argv) {
             if (keystate[SDL_SCANCODE_RETURN]) buttons |= CONT_START;
         }
 
-        if (controller && SDL_GameControllerGetAttached(controller) && (SDL_GetWindowFlags(window)&SDL_WINDOW_INPUT_FOCUS)) {
+        if (!menu_active && controller && SDL_GameControllerGetAttached(controller) && (SDL_GetWindowFlags(window)&SDL_WINDOW_INPUT_FOCUS)) {
             cusa100pad::Input p{};
             p.lx=SDL_GameControllerGetAxis(controller,SDL_CONTROLLER_AXIS_LEFTX);
             p.ly=SDL_GameControllerGetAxis(controller,SDL_CONTROLLER_AXIS_LEFTY);
@@ -3083,7 +3157,7 @@ int main(int argc, char** argv) {
 
         // Focus and freshness are required; keyboard remains available.
         stage99v::Pad xpad{};
-        bool pad_ok=(SDL_GetWindowFlags(window)&SDL_WINDOW_INPUT_FOCUS)&&stage99v::read(xpad);
+        bool pad_ok=!menu_active && (SDL_GetWindowFlags(window)&SDL_WINDOW_INPUT_FOCUS)&&stage99v::read(xpad);
         static bool pad_prev=false; static unsigned pad_ticks=0; static unsigned special_prev=0;
         if(pad_ok!=pad_prev){std::printf("[Stage99V Pad] active=%d\n",(int)pad_ok);pad_prev=pad_ok;}
         if(!pad_ok)special_prev=0;
@@ -3132,22 +3206,50 @@ int main(int argc, char** argv) {
         uint64_t stage96_serial=0;
         bool stage96_uploaded=false;
         {
-            std::lock_guard<std::mutex> z7c2_lock(z7c2_frame_mutex);
-            stage96_serial=stage96_swaps.load(std::memory_order_acquire);
-            if (g_fb_ready) {
-                // CRUISN_NINTENDO_PERMANENT_V5: display-only logo corrections.
-                nintendo_cleanup_present_v5();
-                stage96_uploaded=SDL_UpdateTexture(texture, NULL, g_completed_fb, 320 * 2)==0;
+            std::lock_guard<std::mutex> hd_lk(hd::g_hd.present_mtx);
+            stage96_serial = stage96_swaps.load(std::memory_order_acquire);
+            if (hd::g_hd.present_ready && !hd::g_hd.present_color.empty()) {
+                if (hd::g_hd.present_w != tex_w || hd::g_hd.present_h != tex_h || qol::g_settings.linear_present != tex_linear) {
+                    tex_w = hd::g_hd.present_w;
+                    tex_h = hd::g_hd.present_h;
+                    tex_linear = qol::g_settings.linear_present;
+                    SDL_DestroyTexture(texture);
+                    SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, tex_linear ? "1" : "0");
+                    texture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STREAMING, tex_w, tex_h);
+                }
+                if (texture) {
+                    stage96_uploaded = (SDL_UpdateTexture(texture, NULL, hd::g_hd.present_color.data(), tex_w * 4) == 0);
+                }
             }
         }
         static bool z7c2_reported=false;
         if(stage96_uploaded && !z7c2_reported){
-            std::printf("[Stage99Z7C2A FrameSync] locked completed frame upload serial=%llu\n",(unsigned long long)stage96_serial);
+            std::printf("[Stage99Z7C2A FrameSync] locked completed HD frame upload %dx%d serial=%llu\n",tex_w,tex_h,(unsigned long long)stage96_serial);
             std::fflush(stdout);z7c2_reported=true;
         }
+        int win_w = 0, win_h = 0;
+        SDL_GetRendererOutputSize(renderer, &win_w, &win_h);
+        SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
         SDL_RenderClear(renderer);
-        SDL_RenderCopy(renderer, texture, NULL, NULL);
+        if (texture) {
+            SDL_Rect dst_rect = qol::compute_present_rect(win_w, win_h, qol::g_settings);
+            SDL_RenderCopy(renderer, texture, NULL, &dst_rect);
+        }
         stage96_fps.draw(renderer);
+        if (qol::g_settings.show_fps) {
+            static uint32_t fps_last = 0, fps_frames = 0, fps_val = 0;
+            ++fps_frames;
+            uint32_t now_ms = SDL_GetTicks();
+            if (now_ms - fps_last >= 500u) {
+                fps_val = (fps_frames * 1000u) / std::max(1u, now_ms - fps_last);
+                fps_frames = 0;
+                fps_last = now_ms;
+            }
+            char badge[64];
+            std::snprintf(badge, sizeof(badge), "%u FPS  %dx%d", fps_val, tex_w, tex_h);
+            qol::draw_text(renderer, 12, 12, 2, badge, SDL_Color{255, 230, 80, 255});
+        }
+        qol::g_menu.render(renderer, win_w, win_h, qol::g_settings);
         SDL_RenderPresent(renderer);
         stage96_fps.presented(stage96_serial,stage96_uploaded);
 

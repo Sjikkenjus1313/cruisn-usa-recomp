@@ -84,22 +84,32 @@ Saves (Controller Pak `.mpk` and cartridge EEPROM `.eep`) are stored locally in 
 
 ---
 
-## Controls (Default Keyboard / Gamepad)
+## Controls & In-Game Settings Menu
 
-- **Steering:** Arrow keys / A & D / Left Stick
-- **Gas / Brake:** Z / X / A & B / Triggers (standard SDL2 GameController supported)
-- **Start:** Enter / Start
-- **Camera / Radio / View:** C-buttons / Shoulder buttons
+- **Open Settings Menu:** `F1` or `Esc` (Gamepad: `Back + Start`)
+- **Toggle Fullscreen:** `Alt + Enter` or `F11`
+- **Steering:** Arrow keys / `A` & `D` / Left Stick
+- **Gas / Brake:** `Z` / `X` / `A` & `B` / Triggers (standard SDL2 GameController supported)
+- **Start:** `Enter` / `Start`
+- **Camera / Radio / View:** `C` / `V` / `M` / `Tab` / Shoulder buttons
+
+### Graphics & QoL Features (`cruisn_settings.ini`)
+All display and Arcade HD visual enhancements can be toggled live in the `F1`/`Esc` Settings Menu and are saved automatically to `cruisn_settings.ini`:
+- **Display & Aspect Ratio:** Fullscreen/Windowed, true **16:9 Widescreen** (expanded 3D horizontal FOV with non-stretched centered HUD), **4:3 Original** (exact pillarbox), or Stretch.
+- **Internal Resolution Scaling:** `1x` (240p) through `4x` (960p / 1706×960 in 16:9) in full 32-bit RGBA8888 color.
+- **Arcade Texture & Visual Overhaul:** 4-tap bilinear texture filtering, procedural **2x Arcade HD** edge-aware texture upscaling with detail sharpening, vibrant **Arcade Vivid** color grading, and reduced **Arcade Light** distance fog.
+- **Custom HD Texture Packs:** Enable `Dump Textures` in the menu to export active game textures as 32-bit BMPs into `textures_dump/<hash>_<w>x<h>.bmp`. Place replacement HD BMPs at `textures/<hash>.bmp` next to the executable to load them automatically!
+- **One-Click Presets:** Switch anytime between **Arcade HD** and **Classic N64** presets.
 
 ---
 
 ## Roadmap
 
 - **v0.1.0 Alpha:** Clean user-ROM Windows & Linux playable baseline (full races, original music/SFX, career saves & unlocks, Controller Pak & EEPROM persistence).
-- **Upcoming QoL & Visual Upgrades:**
-  - Fullscreen aspect ratio preservation & widescreen support
-  - Resolution scaling & in-game settings menu
-  - Enhanced textures and arcade-inspired visual polish
+- **v0.2.0 QoL & Arcade Visual Overhaul (in progress):**
+  - Fullscreen aspect ratio preservation & true 16:9 widescreen
+  - `1x`–`4x` internal resolution scaling & persistent `F1`/`Esc` Settings Menu
+  - 32-bit RGBA8888 pipeline, bilinear filtering, procedural 2x Arcade HD texture upscaling, Arcade Vivid color/fog tuning, and custom HD BMP texture pack loading & dumping
 
 ---
 

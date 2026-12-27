@@ -404,7 +404,7 @@ def detect_sdl2_flags(is_win: bool) -> tuple[list[str], list[str]]:
     return ["-I/usr/include/SDL2", "-D_REENTRANT"], ["-lSDL2", "-ldl"]
 
 
-def compile_and_link(gen_dir: P, out_dir: P, jobs: int) -> P:
+def compile_and_link(gen_dir: P, out_dir: P, jobs: int, main_only: bool = False) -> P:
     is_win = os.name == "nt"
     env = os.environ.copy()
     if is_win:
@@ -474,10 +474,13 @@ def compile_and_link(gen_dir: P, out_dir: P, jobs: int) -> P:
 
     def run_one(item):
         stem, cmd = item
+        obj_p = obj_dir / f"{stem}.o"
+        if main_only and stem != "main" and obj_p.is_file():
+            return obj_p
         proc = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=300)
         if proc.returncode != 0:
             raise RuntimeError(f"Compilation failed for {stem}:\n{proc.stderr[:2000]}")
-        return obj_dir / f"{stem}.o"
+        return obj_p
 
     with ThreadPoolExecutor(max_workers=jobs) as pool:
         objects = list(pool.map(run_one, tasks))
@@ -510,6 +513,7 @@ def main() -> int:
     parser.add_argument("--jobs", type=int, default=max(1, min(4, os.cpu_count() or 2)), help="Parallel compile jobs")
     parser.add_argument("--prepare-only", action="store_true", help="Only run ROM preparation/generation into <out>/generated")
     parser.add_argument("--compile-only", action="store_true", help="Skip ROM generation and compile existing <out>/generated")
+    parser.add_argument("--main-only", action="store_true", help="Recompile only src/main.cpp and relink (fast host QoL iteration)")
     args = parser.parse_args()
 
     out_dir = args.out.expanduser().resolve()
@@ -533,7 +537,7 @@ def main() -> int:
         generate_all_units(rom_path, rom_bytes, frontend_dir, recomp_h_dest, gen_dir)
 
     if not args.prepare_only:
-        compile_and_link(gen_dir, out_dir, args.jobs)
+        compile_and_link(gen_dir, out_dir, args.jobs, main_only=args.main_only)
 
     return 0
 

@@ -17,10 +17,13 @@ CruisnUSA
 *.rom
 *.bin
 
-# Saves and runtime captures (NEVER commit)
+# Saves, settings, texture dumps/packs and runtime captures (NEVER commit)
 *.eep
 *.mpk
 *.sav
+cruisn_settings.ini
+textures/
+textures_dump/
 stage99v/
 .stage99z6/
 audio_stage99v_next_capture.bin
