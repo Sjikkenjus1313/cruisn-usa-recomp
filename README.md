@@ -1,22 +1,109 @@
-# Cruis’n USA Recomp development tools
+# Cruis'n USA Recomp (v0.1.0 Alpha)
 
-**Game release on HOLD.** This repository contains a standalone provenance utility. It cannot build or play the game.
+An unofficial static recompilation of **Cruis'n USA** (Nintendo 64, USA Rev 2 / v1.2) for native **Windows (x64)** and **Linux (x64)**, using [N64Recomp](https://github.com/N64Recomp/N64Recomp), SDL2, and Mupen64Plus RSP-HLE audio.
 
-[Read the Windows and Linux testing roadmap](ROADMAP.md) for progress, remaining work and planned quality-of-life improvements.
+> **Legal Notice:** This repository contains **no copyrighted game code, ROM images, textures, audio, or assets**. You must provide your own legally obtained **Cruis'n USA (USA) (Rev 2)** `.z64` cartridge image to build and play.
 
-## Identify common scaffold lines
+---
 
-With Python 3.9 or later, run this example in a fresh directory containing scaffold.py.
+## Supported ROM
 
-```sh
-python -c "import hashlib, pathlib; pathlib.Path('sample.txt').open('x').write(hashlib.sha256(b'return 0;').hexdigest())"
-python scaffold.py sample.txt
+- **Title:** Cruis'n USA (USA) (Rev 2 / v1.2), big-endian `.z64` format (`8,388,608` bytes)
+- **Expected SHA-256:** `86db95f334c54fd900db7dce9a2f5880e933cc3650e4e4ebfc2def0f4bcd59c6`
+
+---
+
+## Requirements
+
+### Common
+- **Python 3.11+**
+- **C/C++17 compiler** (`g++` / `gcc`) and **SDL2** development headers
+- **N64Recomp** built from upstream commit `ffb39cdad1da5de07eaaa48bd1db4a89a7986771`
+
+### Linux (Ubuntu / Debian)
+```bash
+sudo apt update
+sudo apt install build-essential cmake ninja-build git python3 libsdl2-dev
 ```
 
-Each input line is one lowercase SHA-256 digest of an ASCII statement without indentation, trailing spaces or a newline. Output pairs each matched digest with its candidate text, separated by a tab. Unmatched hashes produce no output. Templates are guesses and may be invalid for a given language or scope. Check the full formatted bytes and surrounding code locally. A match alone establishes neither authorship nor permission to redistribute.
+### Windows (MSYS2 UCRT64)
+Install [MSYS2](https://www.msys2.org/) and open the **MSYS2 UCRT64** shell:
+```bash
+pacman -S --needed mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-cmake \
+                   mingw-w64-ucrt-x86_64-ninja mingw-w64-ucrt-x86_64-SDL2 \
+                   git python
+```
 
-## Project boundaries
+---
 
-The intended build requires a legally obtained, user-supplied ROM. Keep ROMs, assets, generated game source, local builds, saves and private provenance records out of commits and issues. The utility itself needs no ROM or network access.
+## Step 1: Build N64Recomp (one-time)
 
-The MIT license applies to this standalone utility and documentation. It grants no rights to game material. The planned host runtime is separately designated GPL-2.0-or-later for eligible original contributions. Third-party components retain their own terms. This is an unofficial project.
+```bash
+git clone https://github.com/N64Recomp/N64Recomp.git third_party/N64Recomp
+cd third_party/N64Recomp
+git checkout ffb39cdad1da5de07eaaa48bd1db4a89a7986771
+git submodule update --init --recursive
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build --target N64RecompCLI
+cd ../..
+```
+
+*(Note: `build.py` automatically finds `third_party/N64Recomp/build/N64Recomp[.exe]`, or you can pass `--n64recomp /path/to/N64Recomp`.)*
+
+---
+
+## Step 2: Build Cruis'n USA from Your ROM
+
+Place your legal `cruisn.z64` anywhere on disk and run:
+
+```bash
+python3 build.py --rom /path/to/cruisn.z64
+```
+
+On Windows (PowerShell or MSYS2 UCRT64):
+```powershell
+python build.py --rom C:\path\to\cruisn.z64
+```
+
+`build.py` will:
+1. Verify your ROM SHA-256 (`86db95f3...`).
+2. Package the ROM segments into a local ELF in `build/` (pure Python, no MIPS binutils required) and invoke `N64Recomp`.
+3. Generate all local C translation units, overlay tables, and ROM-derived audio/synth layouts inside `build/generated/` (gitignored).
+4. Compile the C++17 host runtime, Mupen64Plus RSP-HLE audio renderer, and generated units, linking `build/CruisnUSA` (Linux) or `build/CruisnUSA.exe` (Windows).
+
+---
+
+## Step 3: Run the Game
+
+Copy (or symlink) your `cruisn.z64` next to the built executable (`build/cruisn.z64`) and run:
+
+- **Linux:** `./build/CruisnUSA`
+- **Windows:** `build\CruisnUSA.exe` (with `C:\msys64\ucrt64\bin` on `PATH` or adjacent SDL2/MinGW runtime DLLs)
+
+Saves (Controller Pak `.mpk` and cartridge EEPROM `.eep`) are stored locally in `stage99v/` next to the executable.
+
+---
+
+## Controls (Default Keyboard / Gamepad)
+
+- **Steering:** Arrow keys / A & D / Left Stick
+- **Gas / Brake:** Z / X / A & B / Triggers (standard SDL2 GameController supported)
+- **Start:** Enter / Start
+- **Camera / Radio / View:** C-buttons / Shoulder buttons
+
+---
+
+## Roadmap
+
+- **v0.1.0 Alpha:** Clean user-ROM Windows & Linux playable baseline (full races, original music/SFX, career saves & unlocks, Controller Pak & EEPROM persistence).
+- **Upcoming QoL & Visual Upgrades:**
+  - Fullscreen aspect ratio preservation & widescreen support
+  - Resolution scaling & in-game settings menu
+  - Enhanced textures and arcade-inspired visual polish
+
+---
+
+## License
+
+- Host runtime and Mupen64Plus RSP-HLE components: **GPL-2.0-or-later** ([LICENSE](LICENSE)).
+- See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for all third-party licenses and pinned revisions.

@@ -1,0 +1,1 @@
+    if (audio8_active()) audio8_dma(rdram, (uint32_t)MEM_W(0, 0xA4500000u), (uint32_t)ctx->r13);

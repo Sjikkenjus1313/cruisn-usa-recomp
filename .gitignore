@@ -1,5 +1,33 @@
-*
-!/.gitignore
-!/README.md
-!/LICENSE
-!/scaffold.py
+# Build outputs and locally generated ROM code (NEVER commit)
+build/
+out/
+dist/
+*.o
+*.obj
+*.a
+*.so
+*.dll
+*.exe
+CruisnUSA
+
+# ROM images and game assets (NEVER commit)
+*.z64
+*.n64
+*.v64
+*.rom
+*.bin
+
+# Saves and runtime captures (NEVER commit)
+*.eep
+*.mpk
+*.sav
+stage99v/
+.stage99z6/
+audio_stage99v_next_capture.bin
+
+# Python / editor caches
+__pycache__/
+*.pyc
+*.pyo
+.vscode/
+.DS_Store

@@ -1,0 +1,6016 @@
+[input]
+elf_path = "cruisn_aligned.elf"
+rom_file_path = "cruisn_aligned.elf"
+output_func_path = "recomp_out/functions"
+use_absolute_symbols = true
+
+[patches]
+stubs = [
+    "func_80035BF8",
+    "func_80039880",
+    "func_80122590",
+    "func_80122610",
+    "func_801226C0",
+    "func_80122B40",
+    "seg_boot_start",
+    "seg_game_start",
+    "seg_low_start",
+    "static_3_80124040",
+    "static_3_801240D0",
+    "static_3_80124170",
+    "static_3_80124200",
+    "static_3_80124280",
+    "static_3_80124330",
+    "static_3_80124340",
+    "static_3_80124420",
+    "static_3_801244E4",
+    "static_3_8012458C",
+    "static_3_80124680",
+    "static_3_80124704",
+    "static_3_80124768",
+    "static_3_801248D4",
+    "static_3_80124940",
+    "static_3_80124950",
+    "static_3_80124960",
+    "static_3_80124970",
+    "static_3_801249C0",
+    "static_3_80125050",
+    "static_3_801250E0",
+    "static_3_80125128",
+    "static_3_80125138",
+    "static_3_80125280",
+    "static_3_801252E0",
+    "static_3_80125380",
+    "static_3_80125420",
+    "static_3_80125440",
+    "static_3_801254A0",
+    "static_3_80125560",
+    "static_3_80125580",
+    "static_3_801258C0",
+    "static_3_8012594C",
+    "static_3_80125AC4",
+    "static_3_80125B38",
+    "static_3_80125CC0",
+    "static_3_80125DF0",
+    "static_3_80125E00",
+    "static_3_80126160",
+    "static_3_801261C0",
+    "static_3_80126204",
+    "static_3_80126230",
+    "static_3_801266A0",
+    "static_3_80126CC8",
+    "static_3_80126ECC",
+    "static_3_80126FE4",
+    "static_3_80127280",
+    "static_3_801272F0",
+    "static_3_80127D60",
+    "static_3_801280F0",
+    "static_3_80128290",
+    "static_3_80128620",
+    "static_3_801288DC",
+    "static_3_80128B00",
+    "static_3_80128E00",
+    "static_3_80128F50",
+    "static_3_80128F80",
+    "static_3_80128F90",
+    "static_3_80128FA0",
+    "static_3_801292B0",
+    "static_3_801292F0",
+    "static_3_80129380",
+    "static_3_801293B0",
+    "static_3_8012A540",
+    "static_3_8012A56C",
+    "static_3_8012A594",
+    "static_3_8012A5E0",
+    "static_3_8012A5F0",
+    "static_3_8012A6B0",
+    "static_3_8012A6E0",
+    "static_3_8012A724",
+    "static_3_8012A778",
+    "static_3_8012A7CC",
+    "static_3_8012A854",
+    "static_3_8012A8FC",
+    "static_3_8012AE60",
+    "static_3_8012AF00",
+    "static_3_8012B050",
+    "static_3_8012BBA0",
+    "static_3_8012BFB4",
+    "static_3_8012CB00",
+    "static_3_8012CC10",
+    "static_3_8012CCD0",
+    "static_3_8012CD30",
+    "static_3_8012D420",
+    "static_3_8012D4D0",
+    "static_3_8012D5A0",
+    "static_3_8012D8A0",
+]
+
+[[input.manual_funcs]]
+name = "func_80000480"
+section = ".seg_low"
+vram = 2147484800
+size = 780
+
+[[input.manual_funcs]]
+name = "func_8000078C"
+section = ".seg_low"
+vram = 2147485580
+size = 208
+
+[[input.manual_funcs]]
+name = "func_8000085C"
+section = ".seg_low"
+vram = 2147485788
+size = 96
+
+[[input.manual_funcs]]
+name = "func_800008BC"
+section = ".seg_low"
+vram = 2147485884
+size = 88
+
+[[input.manual_funcs]]
+name = "func_80000994"
+section = ".seg_low"
+vram = 2147486100
+size = 136
+
+[[input.manual_funcs]]
+name = "func_80000A64"
+section = ".seg_low"
+vram = 2147486308
+size = 16
+
+[[input.manual_funcs]]
+name = "func_80000A74"
+section = ".seg_low"
+vram = 2147486324
+size = 16
+
+[[input.manual_funcs]]
+name = "func_80000A84"
+section = ".seg_low"
+vram = 2147486340
+size = 116
+
+[[input.manual_funcs]]
+name = "func_80000B4C"
+section = ".seg_low"
+vram = 2147486540
+size = 144
+
+[[input.manual_funcs]]
+name = "func_80000BDC"
+section = ".seg_low"
+vram = 2147486684
+size = 80
+
+[[input.manual_funcs]]
+name = "func_80000C30"
+section = ".seg_low"
+vram = 2147486768
+size = 128
+
+[[input.manual_funcs]]
+name = "func_80000CB0"
+section = ".seg_low"
+vram = 2147486896
+size = 376
+
+[[input.manual_funcs]]
+name = "func_80000E28"
+section = ".seg_low"
+vram = 2147487272
+size = 500
+
+[[input.manual_funcs]]
+name = "func_8000101C"
+section = ".seg_low"
+vram = 2147487772
+size = 316
+
+[[input.manual_funcs]]
+name = "func_80001160"
+section = ".seg_low"
+vram = 2147488096
+size = 148
+
+[[input.manual_funcs]]
+name = "func_800011F4"
+section = ".seg_low"
+vram = 2147488244
+size = 104
+
+[[input.manual_funcs]]
+name = "func_8000125C"
+section = ".seg_low"
+vram = 2147488348
+size = 472
+
+[[input.manual_funcs]]
+name = "func_80001434"
+section = ".seg_low"
+vram = 2147488820
+size = 476
+
+[[input.manual_funcs]]
+name = "func_80001610"
+section = ".seg_low"
+vram = 2147489296
+size = 476
+
+[[input.manual_funcs]]
+name = "func_80025C80"
+section = ".seg_game"
+vram = 2147638400
+size = 220
+
+[[input.manual_funcs]]
+name = "func_80025D5C"
+section = ".seg_game"
+vram = 2147638620
+size = 200
+
+[[input.manual_funcs]]
+name = "func_80025E24"
+section = ".seg_game"
+vram = 2147638820
+size = 236
+
+[[input.manual_funcs]]
+name = "func_80025F10"
+section = ".seg_game"
+vram = 2147639056
+size = 196
+
+[[input.manual_funcs]]
+name = "func_80025FD4"
+section = ".seg_game"
+vram = 2147639252
+size = 92
+
+[[input.manual_funcs]]
+name = "func_80026030"
+section = ".seg_game"
+vram = 2147639344
+size = 216
+
+[[input.manual_funcs]]
+name = "func_80026108"
+section = ".seg_game"
+vram = 2147639560
+size = 276
+
+[[input.manual_funcs]]
+name = "func_8002621C"
+section = ".seg_game"
+vram = 2147639836
+size = 792
+
+[[input.manual_funcs]]
+name = "func_80026534"
+section = ".seg_game"
+vram = 2147640628
+size = 80
+
+[[input.manual_funcs]]
+name = "func_80026584"
+section = ".seg_game"
+vram = 2147640708
+size = 168
+
+[[input.manual_funcs]]
+name = "func_8002662C"
+section = ".seg_game"
+vram = 2147640876
+size = 68
+
+[[input.manual_funcs]]
+name = "func_80026670"
+section = ".seg_game"
+vram = 2147640944
+size = 1452
+
+[[input.manual_funcs]]
+name = "func_80026C1C"
+section = ".seg_game"
+vram = 2147642396
+size = 56
+
+[[input.manual_funcs]]
+name = "func_80026C98"
+section = ".seg_game"
+vram = 2147642520
+size = 740
+
+[[input.manual_funcs]]
+name = "func_80026F7C"
+section = ".seg_game"
+vram = 2147643260
+size = 1204
+
+[[input.manual_funcs]]
+name = "func_80027430"
+section = ".seg_game"
+vram = 2147644464
+size = 120
+
+[[input.manual_funcs]]
+name = "func_800274A8"
+section = ".seg_game"
+vram = 2147644584
+size = 48
+
+[[input.manual_funcs]]
+name = "func_800274D8"
+section = ".seg_game"
+vram = 2147644632
+size = 112
+
+[[input.manual_funcs]]
+name = "func_80027548"
+section = ".seg_game"
+vram = 2147644744
+size = 40
+
+[[input.manual_funcs]]
+name = "func_80027570"
+section = ".seg_game"
+vram = 2147644784
+size = 1024
+
+[[input.manual_funcs]]
+name = "func_80027970"
+section = ".seg_game"
+vram = 2147645808
+size = 188
+
+[[input.manual_funcs]]
+name = "func_80027A2C"
+section = ".seg_game"
+vram = 2147645996
+size = 68
+
+[[input.manual_funcs]]
+name = "func_80027A70"
+section = ".seg_game"
+vram = 2147646064
+size = 60
+
+[[input.manual_funcs]]
+name = "func_80027AAC"
+section = ".seg_game"
+vram = 2147646124
+size = 392
+
+[[input.manual_funcs]]
+name = "func_80027C34"
+section = ".seg_game"
+vram = 2147646516
+size = 96
+
+[[input.manual_funcs]]
+name = "func_80027C94"
+section = ".seg_game"
+vram = 2147646612
+size = 88
+
+[[input.manual_funcs]]
+name = "func_80027CEC"
+section = ".seg_game"
+vram = 2147646700
+size = 116
+
+[[input.manual_funcs]]
+name = "func_80027D60"
+section = ".seg_game"
+vram = 2147646816
+size = 240
+
+[[input.manual_funcs]]
+name = "func_80027E50"
+section = ".seg_game"
+vram = 2147647056
+size = 44
+
+[[input.manual_funcs]]
+name = "func_80027E7C"
+section = ".seg_game"
+vram = 2147647100
+size = 64
+
+[[input.manual_funcs]]
+name = "func_80027EBC"
+section = ".seg_game"
+vram = 2147647164
+size = 80
+
+[[input.manual_funcs]]
+name = "func_80027F0C"
+section = ".seg_game"
+vram = 2147647244
+size = 48
+
+[[input.manual_funcs]]
+name = "func_80027F3C"
+section = ".seg_game"
+vram = 2147647292
+size = 60
+
+[[input.manual_funcs]]
+name = "func_80027F78"
+section = ".seg_game"
+vram = 2147647352
+size = 32
+
+[[input.manual_funcs]]
+name = "func_80027F98"
+section = ".seg_game"
+vram = 2147647384
+size = 164
+
+[[input.manual_funcs]]
+name = "func_8002803C"
+section = ".seg_game"
+vram = 2147647548
+size = 324
+
+[[input.manual_funcs]]
+name = "func_80028180"
+section = ".seg_game"
+vram = 2147647872
+size = 48
+
+[[input.manual_funcs]]
+name = "func_800281B0"
+section = ".seg_game"
+vram = 2147647920
+size = 256
+
+[[input.manual_funcs]]
+name = "func_800282B0"
+section = ".seg_game"
+vram = 2147648176
+size = 44
+
+[[input.manual_funcs]]
+name = "func_800282DC"
+section = ".seg_game"
+vram = 2147648220
+size = 1260
+
+[[input.manual_funcs]]
+name = "func_800287C8"
+section = ".seg_game"
+vram = 2147649480
+size = 316
+
+[[input.manual_funcs]]
+name = "func_80028904"
+section = ".seg_game"
+vram = 2147649796
+size = 136
+
+[[input.manual_funcs]]
+name = "func_80028998"
+section = ".seg_game"
+vram = 2147649944
+size = 476
+
+[[input.manual_funcs]]
+name = "func_80028B74"
+section = ".seg_game"
+vram = 2147650420
+size = 580
+
+[[input.manual_funcs]]
+name = "func_80028DB8"
+section = ".seg_game"
+vram = 2147651000
+size = 76
+
+[[input.manual_funcs]]
+name = "func_80028E04"
+section = ".seg_game"
+vram = 2147651076
+size = 60
+
+[[input.manual_funcs]]
+name = "func_80028E40"
+section = ".seg_game"
+vram = 2147651136
+size = 568
+
+[[input.manual_funcs]]
+name = "func_80029078"
+section = ".seg_game"
+vram = 2147651704
+size = 132
+
+[[input.manual_funcs]]
+name = "func_800290FC"
+section = ".seg_game"
+vram = 2147651836
+size = 336
+
+[[input.manual_funcs]]
+name = "func_8002924C"
+section = ".seg_game"
+vram = 2147652172
+size = 252
+
+[[input.manual_funcs]]
+name = "func_80029348"
+section = ".seg_game"
+vram = 2147652424
+size = 88
+
+[[input.manual_funcs]]
+name = "func_800293A0"
+section = ".seg_game"
+vram = 2147652512
+size = 512
+
+[[input.manual_funcs]]
+name = "func_800295A0"
+section = ".seg_game"
+vram = 2147653024
+size = 612
+
+[[input.manual_funcs]]
+name = "func_80029804"
+section = ".seg_game"
+vram = 2147653636
+size = 284
+
+[[input.manual_funcs]]
+name = "func_80029920"
+section = ".seg_game"
+vram = 2147653920
+size = 596
+
+[[input.manual_funcs]]
+name = "func_80029B74"
+section = ".seg_game"
+vram = 2147654516
+size = 204
+
+[[input.manual_funcs]]
+name = "func_80029C40"
+section = ".seg_game"
+vram = 2147654720
+size = 104
+
+[[input.manual_funcs]]
+name = "func_80029CF0"
+section = ".seg_game"
+vram = 2147654896
+size = 124
+
+[[input.manual_funcs]]
+name = "func_80029D6C"
+section = ".seg_game"
+vram = 2147655020
+size = 60
+
+[[input.manual_funcs]]
+name = "func_80029DA8"
+section = ".seg_game"
+vram = 2147655080
+size = 3628
+
+[[input.manual_funcs]]
+name = "func_8002ABD4"
+section = ".seg_game"
+vram = 2147658708
+size = 580
+
+[[input.manual_funcs]]
+name = "func_8002AE18"
+section = ".seg_game"
+vram = 2147659288
+size = 264
+
+[[input.manual_funcs]]
+name = "func_8002AF20"
+section = ".seg_game"
+vram = 2147659552
+size = 436
+
+[[input.manual_funcs]]
+name = "func_8002B0D4"
+section = ".seg_game"
+vram = 2147659988
+size = 168
+
+[[input.manual_funcs]]
+name = "func_8002B17C"
+section = ".seg_game"
+vram = 2147660156
+size = 220
+
+[[input.manual_funcs]]
+name = "func_8002B258"
+section = ".seg_game"
+vram = 2147660376
+size = 1068
+
+[[input.manual_funcs]]
+name = "func_8002B690"
+section = ".seg_game"
+vram = 2147661456
+size = 584
+
+[[input.manual_funcs]]
+name = "func_8002B8D8"
+section = ".seg_game"
+vram = 2147662040
+size = 740
+
+[[input.manual_funcs]]
+name = "func_8002BBBC"
+section = ".seg_game"
+vram = 2147662780
+size = 128
+
+[[input.manual_funcs]]
+name = "func_8002BC3C"
+section = ".seg_game"
+vram = 2147662908
+size = 92
+
+[[input.manual_funcs]]
+name = "func_8002BC98"
+section = ".seg_game"
+vram = 2147663000
+size = 164
+
+[[input.manual_funcs]]
+name = "func_8002BD3C"
+section = ".seg_game"
+vram = 2147663164
+size = 172
+
+[[input.manual_funcs]]
+name = "func_8002BDE8"
+section = ".seg_game"
+vram = 2147663336
+size = 116
+
+[[input.manual_funcs]]
+name = "func_8002BE5C"
+section = ".seg_game"
+vram = 2147663452
+size = 6024
+
+[[input.manual_funcs]]
+name = "func_8002D5E4"
+section = ".seg_game"
+vram = 2147669476
+size = 160
+
+[[input.manual_funcs]]
+name = "func_8002D730"
+section = ".seg_game"
+vram = 2147669808
+size = 280
+
+[[input.manual_funcs]]
+name = "func_8002D848"
+section = ".seg_game"
+vram = 2147670088
+size = 124
+
+[[input.manual_funcs]]
+name = "func_8002D8C4"
+section = ".seg_game"
+vram = 2147670212
+size = 108
+
+[[input.manual_funcs]]
+name = "func_8002D930"
+section = ".seg_game"
+vram = 2147670320
+size = 96
+
+[[input.manual_funcs]]
+name = "func_8002D990"
+section = ".seg_game"
+vram = 2147670416
+size = 264
+
+[[input.manual_funcs]]
+name = "func_8002DA98"
+section = ".seg_game"
+vram = 2147670680
+size = 3064
+
+[[input.manual_funcs]]
+name = "func_8002E690"
+section = ".seg_game"
+vram = 2147673744
+size = 184
+
+[[input.manual_funcs]]
+name = "func_8002E750"
+section = ".seg_game"
+vram = 2147673936
+size = 212
+
+[[input.manual_funcs]]
+name = "func_8002E824"
+section = ".seg_game"
+vram = 2147674148
+size = 1340
+
+[[input.manual_funcs]]
+name = "func_8002ED60"
+section = ".seg_game"
+vram = 2147675488
+size = 248
+
+[[input.manual_funcs]]
+name = "func_8002EE58"
+section = ".seg_game"
+vram = 2147675736
+size = 288
+
+[[input.manual_funcs]]
+name = "func_8002EF78"
+section = ".seg_game"
+vram = 2147676024
+size = 64
+
+[[input.manual_funcs]]
+name = "func_8002EFC0"
+section = ".seg_game"
+vram = 2147676096
+size = 700
+
+[[input.manual_funcs]]
+name = "func_8002F27C"
+section = ".seg_game"
+vram = 2147676796
+size = 580
+
+[[input.manual_funcs]]
+name = "func_8002F4C0"
+section = ".seg_game"
+vram = 2147677376
+size = 1268
+
+[[input.manual_funcs]]
+name = "func_8002F9B4"
+section = ".seg_game"
+vram = 2147678644
+size = 108
+
+[[input.manual_funcs]]
+name = "func_8002FA20"
+section = ".seg_game"
+vram = 2147678752
+size = 124
+
+[[input.manual_funcs]]
+name = "func_8002FAA0"
+section = ".seg_game"
+vram = 2147678880
+size = 1452
+
+[[input.manual_funcs]]
+name = "func_8003004C"
+section = ".seg_game"
+vram = 2147680332
+size = 520
+
+[[input.manual_funcs]]
+name = "func_80030254"
+section = ".seg_game"
+vram = 2147680852
+size = 1396
+
+[[input.manual_funcs]]
+name = "func_800307C8"
+section = ".seg_game"
+vram = 2147682248
+size = 112
+
+[[input.manual_funcs]]
+name = "func_80030838"
+section = ".seg_game"
+vram = 2147682360
+size = 72
+
+[[input.manual_funcs]]
+name = "func_80030880"
+section = ".seg_game"
+vram = 2147682432
+size = 92
+
+[[input.manual_funcs]]
+name = "func_800308DC"
+section = ".seg_game"
+vram = 2147682524
+size = 112
+
+[[input.manual_funcs]]
+name = "func_8003094C"
+section = ".seg_game"
+vram = 2147682636
+size = 76
+
+[[input.manual_funcs]]
+name = "func_80030998"
+section = ".seg_game"
+vram = 2147682712
+size = 132
+
+[[input.manual_funcs]]
+name = "func_80030A1C"
+section = ".seg_game"
+vram = 2147682844
+size = 636
+
+[[input.manual_funcs]]
+name = "func_80030CAC"
+section = ".seg_game"
+vram = 2147683500
+size = 300
+
+[[input.manual_funcs]]
+name = "func_80030DE0"
+section = ".seg_game"
+vram = 2147683808
+size = 148
+
+[[input.manual_funcs]]
+name = "func_80030E74"
+section = ".seg_game"
+vram = 2147683956
+size = 1040
+
+[[input.manual_funcs]]
+name = "func_80031284"
+section = ".seg_game"
+vram = 2147684996
+size = 120
+
+[[input.manual_funcs]]
+name = "func_800312FC"
+section = ".seg_game"
+vram = 2147685116
+size = 136
+
+[[input.manual_funcs]]
+name = "func_80031384"
+section = ".seg_game"
+vram = 2147685252
+size = 356
+
+[[input.manual_funcs]]
+name = "func_800314E8"
+section = ".seg_game"
+vram = 2147685608
+size = 2652
+
+[[input.manual_funcs]]
+name = "func_80031F44"
+section = ".seg_game"
+vram = 2147688260
+size = 244
+
+[[input.manual_funcs]]
+name = "func_80032038"
+section = ".seg_game"
+vram = 2147688504
+size = 92
+
+[[input.manual_funcs]]
+name = "func_80032094"
+section = ".seg_game"
+vram = 2147688596
+size = 92
+
+[[input.manual_funcs]]
+name = "func_800320F0"
+section = ".seg_game"
+vram = 2147688688
+size = 124
+
+[[input.manual_funcs]]
+name = "func_8003216C"
+section = ".seg_game"
+vram = 2147688812
+size = 188
+
+[[input.manual_funcs]]
+name = "func_80032228"
+section = ".seg_game"
+vram = 2147689000
+size = 520
+
+[[input.manual_funcs]]
+name = "func_80032430"
+section = ".seg_game"
+vram = 2147689520
+size = 2860
+
+[[input.manual_funcs]]
+name = "func_80032F5C"
+section = ".seg_game"
+vram = 2147692380
+size = 88
+
+[[input.manual_funcs]]
+name = "func_80032FB4"
+section = ".seg_game"
+vram = 2147692468
+size = 160
+
+[[input.manual_funcs]]
+name = "func_80033054"
+section = ".seg_game"
+vram = 2147692628
+size = 700
+
+[[input.manual_funcs]]
+name = "func_80033310"
+section = ".seg_game"
+vram = 2147693328
+size = 440
+
+[[input.manual_funcs]]
+name = "func_800334C8"
+section = ".seg_game"
+vram = 2147693768
+size = 292
+
+[[input.manual_funcs]]
+name = "func_800335EC"
+section = ".seg_game"
+vram = 2147694060
+size = 1288
+
+[[input.manual_funcs]]
+name = "func_80033AF4"
+section = ".seg_game"
+vram = 2147695348
+size = 804
+
+[[input.manual_funcs]]
+name = "func_80033E18"
+section = ".seg_game"
+vram = 2147696152
+size = 68
+
+[[input.manual_funcs]]
+name = "func_80033E5C"
+section = ".seg_game"
+vram = 2147696220
+size = 180
+
+[[input.manual_funcs]]
+name = "func_80033F10"
+section = ".seg_game"
+vram = 2147696400
+size = 104
+
+[[input.manual_funcs]]
+name = "func_80033F78"
+section = ".seg_game"
+vram = 2147696504
+size = 116
+
+[[input.manual_funcs]]
+name = "func_80033FEC"
+section = ".seg_game"
+vram = 2147696620
+size = 128
+
+[[input.manual_funcs]]
+name = "func_8003406C"
+section = ".seg_game"
+vram = 2147696748
+size = 152
+
+[[input.manual_funcs]]
+name = "func_80034104"
+section = ".seg_game"
+vram = 2147696900
+size = 392
+
+[[input.manual_funcs]]
+name = "func_8003428C"
+section = ".seg_game"
+vram = 2147697292
+size = 524
+
+[[input.manual_funcs]]
+name = "func_80034498"
+section = ".seg_game"
+vram = 2147697816
+size = 160
+
+[[input.manual_funcs]]
+name = "func_80034538"
+section = ".seg_game"
+vram = 2147697976
+size = 80
+
+[[input.manual_funcs]]
+name = "func_80034588"
+section = ".seg_game"
+vram = 2147698056
+size = 160
+
+[[input.manual_funcs]]
+name = "func_80034628"
+section = ".seg_game"
+vram = 2147698216
+size = 80
+
+[[input.manual_funcs]]
+name = "func_80034678"
+section = ".seg_game"
+vram = 2147698296
+size = 40
+
+[[input.manual_funcs]]
+name = "func_800346A0"
+section = ".seg_game"
+vram = 2147698336
+size = 216
+
+[[input.manual_funcs]]
+name = "func_80034778"
+section = ".seg_game"
+vram = 2147698552
+size = 268
+
+[[input.manual_funcs]]
+name = "func_80034884"
+section = ".seg_game"
+vram = 2147698820
+size = 76
+
+[[input.manual_funcs]]
+name = "func_800348D0"
+section = ".seg_game"
+vram = 2147698896
+size = 8
+
+[[input.manual_funcs]]
+name = "func_800348D8"
+section = ".seg_game"
+vram = 2147698904
+size = 344
+
+[[input.manual_funcs]]
+name = "func_80034A30"
+section = ".seg_game"
+vram = 2147699248
+size = 144
+
+[[input.manual_funcs]]
+name = "func_80034AC0"
+section = ".seg_game"
+vram = 2147699392
+size = 100
+
+[[input.manual_funcs]]
+name = "func_80034B24"
+section = ".seg_game"
+vram = 2147699492
+size = 508
+
+[[input.manual_funcs]]
+name = "func_80034D20"
+section = ".seg_game"
+vram = 2147700000
+size = 408
+
+[[input.manual_funcs]]
+name = "func_80034EB8"
+section = ".seg_game"
+vram = 2147700408
+size = 32
+
+[[input.manual_funcs]]
+name = "func_80034ED8"
+section = ".seg_game"
+vram = 2147700440
+size = 532
+
+[[input.manual_funcs]]
+name = "func_800350EC"
+section = ".seg_game"
+vram = 2147700972
+size = 184
+
+[[input.manual_funcs]]
+name = "func_800351A4"
+section = ".seg_game"
+vram = 2147701156
+size = 120
+
+[[input.manual_funcs]]
+name = "func_80035228"
+section = ".seg_game"
+vram = 2147701288
+size = 108
+
+[[input.manual_funcs]]
+name = "func_80035294"
+section = ".seg_game"
+vram = 2147701396
+size = 180
+
+[[input.manual_funcs]]
+name = "func_80035348"
+section = ".seg_game"
+vram = 2147701576
+size = 988
+
+[[input.manual_funcs]]
+name = "func_80035724"
+section = ".seg_game"
+vram = 2147702564
+size = 48
+
+[[input.manual_funcs]]
+name = "func_80035760"
+section = ".seg_game"
+vram = 2147702624
+size = 452
+
+[[input.manual_funcs]]
+name = "func_80035924"
+section = ".seg_game"
+vram = 2147703076
+size = 88
+
+[[input.manual_funcs]]
+name = "func_8003597C"
+section = ".seg_game"
+vram = 2147703164
+size = 92
+
+[[input.manual_funcs]]
+name = "func_800359D8"
+section = ".seg_game"
+vram = 2147703256
+size = 44
+
+[[input.manual_funcs]]
+name = "func_80035A04"
+section = ".seg_game"
+vram = 2147703300
+size = 44
+
+[[input.manual_funcs]]
+name = "func_80035A30"
+section = ".seg_game"
+vram = 2147703344
+size = 44
+
+[[input.manual_funcs]]
+name = "func_80035A5C"
+section = ".seg_game"
+vram = 2147703388
+size = 412
+
+[[input.manual_funcs]]
+name = "func_80035BF8"
+section = ".seg_game"
+vram = 2147703800
+size = 8
+
+[[input.manual_funcs]]
+name = "func_80035D0C"
+section = ".seg_game"
+vram = 2147704076
+size = 132
+
+[[input.manual_funcs]]
+name = "func_80035D90"
+section = ".seg_game"
+vram = 2147704208
+size = 32
+
+[[input.manual_funcs]]
+name = "func_80035DB0"
+section = ".seg_game"
+vram = 2147704240
+size = 1820
+
+[[input.manual_funcs]]
+name = "func_800364CC"
+section = ".seg_game"
+vram = 2147706060
+size = 108
+
+[[input.manual_funcs]]
+name = "func_80036538"
+section = ".seg_game"
+vram = 2147706168
+size = 1260
+
+[[input.manual_funcs]]
+name = "func_80036A24"
+section = ".seg_game"
+vram = 2147707428
+size = 2244
+
+[[input.manual_funcs]]
+name = "func_800372E8"
+section = ".seg_game"
+vram = 2147709672
+size = 532
+
+[[input.manual_funcs]]
+name = "func_800374FC"
+section = ".seg_game"
+vram = 2147710204
+size = 632
+
+[[input.manual_funcs]]
+name = "func_80037774"
+section = ".seg_game"
+vram = 2147710836
+size = 160
+
+[[input.manual_funcs]]
+name = "func_80037814"
+section = ".seg_game"
+vram = 2147710996
+size = 124
+
+[[input.manual_funcs]]
+name = "func_80037890"
+section = ".seg_game"
+vram = 2147711120
+size = 212
+
+[[input.manual_funcs]]
+name = "func_80037964"
+section = ".seg_game"
+vram = 2147711332
+size = 2460
+
+[[input.manual_funcs]]
+name = "func_80038300"
+section = ".seg_game"
+vram = 2147713792
+size = 28
+
+[[input.manual_funcs]]
+name = "func_8003831C"
+section = ".seg_game"
+vram = 2147713820
+size = 148
+
+[[input.manual_funcs]]
+name = "func_800383B0"
+section = ".seg_game"
+vram = 2147713968
+size = 372
+
+[[input.manual_funcs]]
+name = "func_80038524"
+section = ".seg_game"
+vram = 2147714340
+size = 112
+
+[[input.manual_funcs]]
+name = "func_80038594"
+section = ".seg_game"
+vram = 2147714452
+size = 284
+
+[[input.manual_funcs]]
+name = "func_800386B0"
+section = ".seg_game"
+vram = 2147714736
+size = 176
+
+[[input.manual_funcs]]
+name = "func_80038760"
+section = ".seg_game"
+vram = 2147714912
+size = 124
+
+[[input.manual_funcs]]
+name = "func_800387DC"
+section = ".seg_game"
+vram = 2147715036
+size = 32
+
+[[input.manual_funcs]]
+name = "func_800387FC"
+section = ".seg_game"
+vram = 2147715068
+size = 24
+
+[[input.manual_funcs]]
+name = "func_80038814"
+section = ".seg_game"
+vram = 2147715092
+size = 24
+
+[[input.manual_funcs]]
+name = "func_8003882C"
+section = ".seg_game"
+vram = 2147715116
+size = 52
+
+[[input.manual_funcs]]
+name = "func_80038860"
+section = ".seg_game"
+vram = 2147715168
+size = 180
+
+[[input.manual_funcs]]
+name = "func_80038914"
+section = ".seg_game"
+vram = 2147715348
+size = 212
+
+[[input.manual_funcs]]
+name = "func_800389E8"
+section = ".seg_game"
+vram = 2147715560
+size = 8
+
+[[input.manual_funcs]]
+name = "func_80038B2C"
+section = ".seg_game"
+vram = 2147715884
+size = 64
+
+[[input.manual_funcs]]
+name = "func_80038B6C"
+section = ".seg_game"
+vram = 2147715948
+size = 664
+
+[[input.manual_funcs]]
+name = "func_80038E04"
+section = ".seg_game"
+vram = 2147716612
+size = 100
+
+[[input.manual_funcs]]
+name = "func_80038E68"
+section = ".seg_game"
+vram = 2147716712
+size = 912
+
+[[input.manual_funcs]]
+name = "func_800391F8"
+section = ".seg_game"
+vram = 2147717624
+size = 40
+
+[[input.manual_funcs]]
+name = "func_80039220"
+section = ".seg_game"
+vram = 2147717664
+size = 108
+
+[[input.manual_funcs]]
+name = "func_8003928C"
+section = ".seg_game"
+vram = 2147717772
+size = 36
+
+[[input.manual_funcs]]
+name = "func_800392B0"
+section = ".seg_game"
+vram = 2147717808
+size = 372
+
+[[input.manual_funcs]]
+name = "func_80039424"
+section = ".seg_game"
+vram = 2147718180
+size = 44
+
+[[input.manual_funcs]]
+name = "func_80039450"
+section = ".seg_game"
+vram = 2147718224
+size = 792
+
+[[input.manual_funcs]]
+name = "func_80039768"
+section = ".seg_game"
+vram = 2147719016
+size = 280
+
+[[input.manual_funcs]]
+name = "func_80039880"
+section = ".seg_game"
+vram = 2147719296
+size = 8
+
+[[input.manual_funcs]]
+name = "func_80039E58"
+section = ".seg_game"
+vram = 2147720792
+size = 160
+
+[[input.manual_funcs]]
+name = "func_80039EF8"
+section = ".seg_game"
+vram = 2147720952
+size = 432
+
+[[input.manual_funcs]]
+name = "func_8003A0A8"
+section = ".seg_game"
+vram = 2147721384
+size = 748
+
+[[input.manual_funcs]]
+name = "func_8003A394"
+section = ".seg_game"
+vram = 2147722132
+size = 260
+
+[[input.manual_funcs]]
+name = "func_8003A498"
+section = ".seg_game"
+vram = 2147722392
+size = 640
+
+[[input.manual_funcs]]
+name = "func_8003A718"
+section = ".seg_game"
+vram = 2147723032
+size = 156
+
+[[input.manual_funcs]]
+name = "func_8003A84C"
+section = ".seg_game"
+vram = 2147723340
+size = 620
+
+[[input.manual_funcs]]
+name = "func_8003AAB8"
+section = ".seg_game"
+vram = 2147723960
+size = 336
+
+[[input.manual_funcs]]
+name = "func_8003AC10"
+section = ".seg_game"
+vram = 2147724304
+size = 516
+
+[[input.manual_funcs]]
+name = "func_8003AE14"
+section = ".seg_game"
+vram = 2147724820
+size = 868
+
+[[input.manual_funcs]]
+name = "func_8003B178"
+section = ".seg_game"
+vram = 2147725688
+size = 292
+
+[[input.manual_funcs]]
+name = "func_8003B2DC"
+section = ".seg_game"
+vram = 2147726044
+size = 296
+
+[[input.manual_funcs]]
+name = "func_8003B404"
+section = ".seg_game"
+vram = 2147726340
+size = 232
+
+[[input.manual_funcs]]
+name = "func_8003B4EC"
+section = ".seg_game"
+vram = 2147726572
+size = 452
+
+[[input.manual_funcs]]
+name = "func_8003B6B0"
+section = ".seg_game"
+vram = 2147727024
+size = 192
+
+[[input.manual_funcs]]
+name = "func_8003B770"
+section = ".seg_game"
+vram = 2147727216
+size = 340
+
+[[input.manual_funcs]]
+name = "func_8003B8C4"
+section = ".seg_game"
+vram = 2147727556
+size = 332
+
+[[input.manual_funcs]]
+name = "func_8003BA10"
+section = ".seg_game"
+vram = 2147727888
+size = 172
+
+[[input.manual_funcs]]
+name = "func_8003BABC"
+section = ".seg_game"
+vram = 2147728060
+size = 596
+
+[[input.manual_funcs]]
+name = "func_8003BD10"
+section = ".seg_game"
+vram = 2147728656
+size = 92
+
+[[input.manual_funcs]]
+name = "func_8003BD6C"
+section = ".seg_game"
+vram = 2147728748
+size = 280
+
+[[input.manual_funcs]]
+name = "func_8003BE84"
+section = ".seg_game"
+vram = 2147729028
+size = 2040
+
+[[input.manual_funcs]]
+name = "func_8003C67C"
+section = ".seg_game"
+vram = 2147731068
+size = 448
+
+[[input.manual_funcs]]
+name = "func_8003C83C"
+section = ".seg_game"
+vram = 2147731516
+size = 116
+
+[[input.manual_funcs]]
+name = "func_8003C8B0"
+section = ".seg_game"
+vram = 2147731632
+size = 1132
+
+[[input.manual_funcs]]
+name = "func_8003CD1C"
+section = ".seg_game"
+vram = 2147732764
+size = 84
+
+[[input.manual_funcs]]
+name = "func_8003CDDC"
+section = ".seg_game"
+vram = 2147732956
+size = 504
+
+[[input.manual_funcs]]
+name = "func_8003CFD4"
+section = ".seg_game"
+vram = 2147733460
+size = 88
+
+[[input.manual_funcs]]
+name = "func_8003D02C"
+section = ".seg_game"
+vram = 2147733548
+size = 812
+
+[[input.manual_funcs]]
+name = "func_8003D358"
+section = ".seg_game"
+vram = 2147734360
+size = 648
+
+[[input.manual_funcs]]
+name = "func_8003D5E0"
+section = ".seg_game"
+vram = 2147735008
+size = 64
+
+[[input.manual_funcs]]
+name = "func_8003D620"
+section = ".seg_game"
+vram = 2147735072
+size = 164
+
+[[input.manual_funcs]]
+name = "func_8003D6C4"
+section = ".seg_game"
+vram = 2147735236
+size = 188
+
+[[input.manual_funcs]]
+name = "func_8003D780"
+section = ".seg_game"
+vram = 2147735424
+size = 1156
+
+[[input.manual_funcs]]
+name = "func_8003DC04"
+section = ".seg_game"
+vram = 2147736580
+size = 56
+
+[[input.manual_funcs]]
+name = "func_8003DC3C"
+section = ".seg_game"
+vram = 2147736636
+size = 96
+
+[[input.manual_funcs]]
+name = "func_8003DC9C"
+section = ".seg_game"
+vram = 2147736732
+size = 528
+
+[[input.manual_funcs]]
+name = "func_8003DEAC"
+section = ".seg_game"
+vram = 2147737260
+size = 800
+
+[[input.manual_funcs]]
+name = "func_8003E1CC"
+section = ".seg_game"
+vram = 2147738060
+size = 288
+
+[[input.manual_funcs]]
+name = "func_8003E2EC"
+section = ".seg_game"
+vram = 2147738348
+size = 1100
+
+[[input.manual_funcs]]
+name = "func_8003E738"
+section = ".seg_game"
+vram = 2147739448
+size = 592
+
+[[input.manual_funcs]]
+name = "func_8003E988"
+section = ".seg_game"
+vram = 2147740040
+size = 356
+
+[[input.manual_funcs]]
+name = "func_8003EAEC"
+section = ".seg_game"
+vram = 2147740396
+size = 1224
+
+[[input.manual_funcs]]
+name = "func_8003EFB4"
+section = ".seg_game"
+vram = 2147741620
+size = 124
+
+[[input.manual_funcs]]
+name = "func_8003F030"
+section = ".seg_game"
+vram = 2147741744
+size = 148
+
+[[input.manual_funcs]]
+name = "func_8003F0C4"
+section = ".seg_game"
+vram = 2147741892
+size = 100
+
+[[input.manual_funcs]]
+name = "func_8003F130"
+section = ".seg_game"
+vram = 2147742000
+size = 148
+
+[[input.manual_funcs]]
+name = "func_8003F1C4"
+section = ".seg_game"
+vram = 2147742148
+size = 632
+
+[[input.manual_funcs]]
+name = "func_8003F43C"
+section = ".seg_game"
+vram = 2147742780
+size = 92
+
+[[input.manual_funcs]]
+name = "func_8003F498"
+section = ".seg_game"
+vram = 2147742872
+size = 336
+
+[[input.manual_funcs]]
+name = "func_8003F5E8"
+section = ".seg_game"
+vram = 2147743208
+size = 108
+
+[[input.manual_funcs]]
+name = "func_8003F654"
+section = ".seg_game"
+vram = 2147743316
+size = 508
+
+[[input.manual_funcs]]
+name = "func_8003F850"
+section = ".seg_game"
+vram = 2147743824
+size = 380
+
+[[input.manual_funcs]]
+name = "func_8003F9CC"
+section = ".seg_game"
+vram = 2147744204
+size = 212
+
+[[input.manual_funcs]]
+name = "func_8003FAA0"
+section = ".seg_game"
+vram = 2147744416
+size = 40
+
+[[input.manual_funcs]]
+name = "func_8003FAC8"
+section = ".seg_game"
+vram = 2147744456
+size = 128
+
+[[input.manual_funcs]]
+name = "func_8003FB48"
+section = ".seg_game"
+vram = 2147744584
+size = 8
+
+[[input.manual_funcs]]
+name = "recomp_entrypoint"
+section = ".seg_boot"
+vram = 2148532224
+size = 56
+
+[[input.manual_funcs]]
+name = "func_80100034"
+section = ".seg_boot"
+vram = 2148532276
+size = 8
+
+[[input.manual_funcs]]
+name = "func_80100050"
+section = ".seg_boot"
+vram = 2148532304
+size = 88
+
+[[input.manual_funcs]]
+name = "func_801000A8"
+section = ".seg_boot"
+vram = 2148532392
+size = 124
+
+[[input.manual_funcs]]
+name = "func_80100124"
+section = ".seg_boot"
+vram = 2148532516
+size = 536
+
+[[input.manual_funcs]]
+name = "func_80100340"
+section = ".seg_boot"
+vram = 2148533056
+size = 220
+
+[[input.manual_funcs]]
+name = "func_8010041C"
+section = ".seg_boot"
+vram = 2148533276
+size = 108
+
+[[input.manual_funcs]]
+name = "func_80100488"
+section = ".seg_boot"
+vram = 2148533384
+size = 80
+
+[[input.manual_funcs]]
+name = "func_801004D8"
+section = ".seg_boot"
+vram = 2148533464
+size = 228
+
+[[input.manual_funcs]]
+name = "func_801005BC"
+section = ".seg_boot"
+vram = 2148533692
+size = 480
+
+[[input.manual_funcs]]
+name = "func_8010079C"
+section = ".seg_boot"
+vram = 2148534172
+size = 744
+
+[[input.manual_funcs]]
+name = "func_80100A84"
+section = ".seg_boot"
+vram = 2148534916
+size = 40
+
+[[input.manual_funcs]]
+name = "func_80100AF0"
+section = ".seg_boot"
+vram = 2148535024
+size = 108
+
+[[input.manual_funcs]]
+name = "func_80100B5C"
+section = ".seg_boot"
+vram = 2148535132
+size = 108
+
+[[input.manual_funcs]]
+name = "func_80100BC8"
+section = ".seg_boot"
+vram = 2148535240
+size = 4
+
+[[input.manual_funcs]]
+name = "func_80100BCC"
+section = ".seg_boot"
+vram = 2148535244
+size = 236
+
+[[input.manual_funcs]]
+name = "func_80100CB8"
+section = ".seg_boot"
+vram = 2148535480
+size = 444
+
+[[input.manual_funcs]]
+name = "func_80100E74"
+section = ".seg_boot"
+vram = 2148535924
+size = 364
+
+[[input.manual_funcs]]
+name = "func_80100FE0"
+section = ".seg_boot"
+vram = 2148536288
+size = 104
+
+[[input.manual_funcs]]
+name = "func_80101048"
+section = ".seg_boot"
+vram = 2148536392
+size = 336
+
+[[input.manual_funcs]]
+name = "func_80101198"
+section = ".seg_boot"
+vram = 2148536728
+size = 284
+
+[[input.manual_funcs]]
+name = "func_801012C0"
+section = ".seg_boot"
+vram = 2148537024
+size = 220
+
+[[input.manual_funcs]]
+name = "func_8010139C"
+section = ".seg_boot"
+vram = 2148537244
+size = 380
+
+[[input.manual_funcs]]
+name = "func_80101518"
+section = ".seg_boot"
+vram = 2148537624
+size = 80
+
+[[input.manual_funcs]]
+name = "func_80101568"
+section = ".seg_boot"
+vram = 2148537704
+size = 284
+
+[[input.manual_funcs]]
+name = "func_8010177C"
+section = ".seg_boot"
+vram = 2148538236
+size = 156
+
+[[input.manual_funcs]]
+name = "func_80101820"
+section = ".seg_boot"
+vram = 2148538400
+size = 436
+
+[[input.manual_funcs]]
+name = "func_801019D4"
+section = ".seg_boot"
+vram = 2148538836
+size = 44
+
+[[input.manual_funcs]]
+name = "func_80101A68"
+section = ".seg_boot"
+vram = 2148538984
+size = 128
+
+[[input.manual_funcs]]
+name = "func_80101AE8"
+section = ".seg_boot"
+vram = 2148539112
+size = 92
+
+[[input.manual_funcs]]
+name = "func_80101B44"
+section = ".seg_boot"
+vram = 2148539204
+size = 932
+
+[[input.manual_funcs]]
+name = "func_80101EE8"
+section = ".seg_boot"
+vram = 2148540136
+size = 968
+
+[[input.manual_funcs]]
+name = "func_801022B0"
+section = ".seg_boot"
+vram = 2148541104
+size = 520
+
+[[input.manual_funcs]]
+name = "func_801024B8"
+section = ".seg_boot"
+vram = 2148541624
+size = 184
+
+[[input.manual_funcs]]
+name = "func_80102570"
+section = ".seg_boot"
+vram = 2148541808
+size = 1088
+
+[[input.manual_funcs]]
+name = "func_801029B0"
+section = ".seg_boot"
+vram = 2148542896
+size = 300
+
+[[input.manual_funcs]]
+name = "func_80102ADC"
+section = ".seg_boot"
+vram = 2148543196
+size = 68
+
+[[input.manual_funcs]]
+name = "func_80102B20"
+section = ".seg_boot"
+vram = 2148543264
+size = 8
+
+[[input.manual_funcs]]
+name = "func_80102B28"
+section = ".seg_boot"
+vram = 2148543272
+size = 364
+
+[[input.manual_funcs]]
+name = "func_80102CA0"
+section = ".seg_boot"
+vram = 2148543648
+size = 72
+
+[[input.manual_funcs]]
+name = "func_80102CE8"
+section = ".seg_boot"
+vram = 2148543720
+size = 48
+
+[[input.manual_funcs]]
+name = "func_80102D18"
+section = ".seg_boot"
+vram = 2148543768
+size = 72
+
+[[input.manual_funcs]]
+name = "func_80102D74"
+section = ".seg_boot"
+vram = 2148543860
+size = 272
+
+[[input.manual_funcs]]
+name = "func_80102E84"
+section = ".seg_boot"
+vram = 2148544132
+size = 16
+
+[[input.manual_funcs]]
+name = "func_80102E94"
+section = ".seg_boot"
+vram = 2148544148
+size = 48
+
+[[input.manual_funcs]]
+name = "func_80102EC4"
+section = ".seg_boot"
+vram = 2148544196
+size = 136
+
+[[input.manual_funcs]]
+name = "func_80102F4C"
+section = ".seg_boot"
+vram = 2148544332
+size = 52
+
+[[input.manual_funcs]]
+name = "func_80102F80"
+section = ".seg_boot"
+vram = 2148544384
+size = 84
+
+[[input.manual_funcs]]
+name = "func_80102FD4"
+section = ".seg_boot"
+vram = 2148544468
+size = 96
+
+[[input.manual_funcs]]
+name = "func_80103034"
+section = ".seg_boot"
+vram = 2148544564
+size = 32
+
+[[input.manual_funcs]]
+name = "func_80103054"
+section = ".seg_boot"
+vram = 2148544596
+size = 140
+
+[[input.manual_funcs]]
+name = "func_801030E0"
+section = ".seg_boot"
+vram = 2148544736
+size = 36
+
+[[input.manual_funcs]]
+name = "func_80103104"
+section = ".seg_boot"
+vram = 2148544772
+size = 76
+
+[[input.manual_funcs]]
+name = "func_80103150"
+section = ".seg_boot"
+vram = 2148544848
+size = 56
+
+[[input.manual_funcs]]
+name = "func_80103188"
+section = ".seg_boot"
+vram = 2148544904
+size = 84
+
+[[input.manual_funcs]]
+name = "func_801031DC"
+section = ".seg_boot"
+vram = 2148544988
+size = 60
+
+[[input.manual_funcs]]
+name = "func_80103238"
+section = ".seg_boot"
+vram = 2148545080
+size = 44
+
+[[input.manual_funcs]]
+name = "func_80103264"
+section = ".seg_boot"
+vram = 2148545124
+size = 120
+
+[[input.manual_funcs]]
+name = "func_801032E0"
+section = ".seg_boot"
+vram = 2148545248
+size = 112
+
+[[input.manual_funcs]]
+name = "func_80103350"
+section = ".seg_boot"
+vram = 2148545360
+size = 112
+
+[[input.manual_funcs]]
+name = "func_801033C0"
+section = ".seg_boot"
+vram = 2148545472
+size = 156
+
+[[input.manual_funcs]]
+name = "func_8010345C"
+section = ".seg_boot"
+vram = 2148545628
+size = 68
+
+[[input.manual_funcs]]
+name = "func_801034A0"
+section = ".seg_boot"
+vram = 2148545696
+size = 68
+
+[[input.manual_funcs]]
+name = "func_801034E4"
+section = ".seg_boot"
+vram = 2148545764
+size = 236
+
+[[input.manual_funcs]]
+name = "func_801035D0"
+section = ".seg_boot"
+vram = 2148546000
+size = 88
+
+[[input.manual_funcs]]
+name = "func_80103628"
+section = ".seg_boot"
+vram = 2148546088
+size = 212
+
+[[input.manual_funcs]]
+name = "func_801036FC"
+section = ".seg_boot"
+vram = 2148546300
+size = 224
+
+[[input.manual_funcs]]
+name = "func_801037DC"
+section = ".seg_boot"
+vram = 2148546524
+size = 260
+
+[[input.manual_funcs]]
+name = "func_801038E0"
+section = ".seg_boot"
+vram = 2148546784
+size = 56
+
+[[input.manual_funcs]]
+name = "func_80103918"
+section = ".seg_boot"
+vram = 2148546840
+size = 52
+
+[[input.manual_funcs]]
+name = "func_8010394C"
+section = ".seg_boot"
+vram = 2148546892
+size = 52
+
+[[input.manual_funcs]]
+name = "func_801039E0"
+section = ".seg_boot"
+vram = 2148547040
+size = 304
+
+[[input.manual_funcs]]
+name = "func_80103B10"
+section = ".seg_boot"
+vram = 2148547344
+size = 632
+
+[[input.manual_funcs]]
+name = "func_80103D88"
+section = ".seg_boot"
+vram = 2148547976
+size = 192
+
+[[input.manual_funcs]]
+name = "func_80103E48"
+section = ".seg_boot"
+vram = 2148548168
+size = 192
+
+[[input.manual_funcs]]
+name = "func_80103F08"
+section = ".seg_boot"
+vram = 2148548360
+size = 304
+
+[[input.manual_funcs]]
+name = "func_80104038"
+section = ".seg_boot"
+vram = 2148548664
+size = 108
+
+[[input.manual_funcs]]
+name = "func_801040A4"
+section = ".seg_boot"
+vram = 2148548772
+size = 388
+
+[[input.manual_funcs]]
+name = "func_80104228"
+section = ".seg_boot"
+vram = 2148549160
+size = 348
+
+[[input.manual_funcs]]
+name = "func_80104384"
+section = ".seg_boot"
+vram = 2148549508
+size = 56
+
+[[input.manual_funcs]]
+name = "func_801043BC"
+section = ".seg_boot"
+vram = 2148549564
+size = 44
+
+[[input.manual_funcs]]
+name = "func_801043E8"
+section = ".seg_boot"
+vram = 2148549608
+size = 52
+
+[[input.manual_funcs]]
+name = "func_8010441C"
+section = ".seg_boot"
+vram = 2148549660
+size = 104
+
+[[input.manual_funcs]]
+name = "func_80104484"
+section = ".seg_boot"
+vram = 2148549764
+size = 196
+
+[[input.manual_funcs]]
+name = "func_80104550"
+section = ".seg_boot"
+vram = 2148549968
+size = 52
+
+[[input.manual_funcs]]
+name = "func_80104584"
+section = ".seg_boot"
+vram = 2148550020
+size = 76
+
+[[input.manual_funcs]]
+name = "func_801045D0"
+section = ".seg_boot"
+vram = 2148550096
+size = 476
+
+[[input.manual_funcs]]
+name = "func_801047AC"
+section = ".seg_boot"
+vram = 2148550572
+size = 84
+
+[[input.manual_funcs]]
+name = "func_80104800"
+section = ".seg_boot"
+vram = 2148550656
+size = 440
+
+[[input.manual_funcs]]
+name = "func_801049B8"
+section = ".seg_boot"
+vram = 2148551096
+size = 776
+
+[[input.manual_funcs]]
+name = "func_80104CC0"
+section = ".seg_boot"
+vram = 2148551872
+size = 852
+
+[[input.manual_funcs]]
+name = "func_80105014"
+section = ".seg_boot"
+vram = 2148552724
+size = 200
+
+[[input.manual_funcs]]
+name = "func_801050E4"
+section = ".seg_boot"
+vram = 2148552932
+size = 60
+
+[[input.manual_funcs]]
+name = "func_80105120"
+section = ".seg_boot"
+vram = 2148552992
+size = 76
+
+[[input.manual_funcs]]
+name = "func_8010516C"
+section = ".seg_boot"
+vram = 2148553068
+size = 76
+
+[[input.manual_funcs]]
+name = "func_801051C0"
+section = ".seg_boot"
+vram = 2148553152
+size = 468
+
+[[input.manual_funcs]]
+name = "func_801053A0"
+section = ".seg_boot"
+vram = 2148553632
+size = 52
+
+[[input.manual_funcs]]
+name = "func_801053D4"
+section = ".seg_boot"
+vram = 2148553684
+size = 8
+
+[[input.manual_funcs]]
+name = "func_801053DC"
+section = ".seg_boot"
+vram = 2148553692
+size = 148
+
+[[input.manual_funcs]]
+name = "func_80105470"
+section = ".seg_boot"
+vram = 2148553840
+size = 76
+
+[[input.manual_funcs]]
+name = "func_801054BC"
+section = ".seg_boot"
+vram = 2148553916
+size = 500
+
+[[input.manual_funcs]]
+name = "func_801056B0"
+section = ".seg_boot"
+vram = 2148554416
+size = 1300
+
+[[input.manual_funcs]]
+name = "func_80105BC4"
+section = ".seg_boot"
+vram = 2148555716
+size = 8
+
+[[input.manual_funcs]]
+name = "func_80105BCC"
+section = ".seg_boot"
+vram = 2148555724
+size = 164
+
+[[input.manual_funcs]]
+name = "func_80105C70"
+section = ".seg_boot"
+vram = 2148555888
+size = 412
+
+[[input.manual_funcs]]
+name = "func_80105E0C"
+section = ".seg_boot"
+vram = 2148556300
+size = 468
+
+[[input.manual_funcs]]
+name = "func_80106014"
+section = ".seg_boot"
+vram = 2148556820
+size = 336
+
+[[input.manual_funcs]]
+name = "func_80106164"
+section = ".seg_boot"
+vram = 2148557156
+size = 44
+
+[[input.manual_funcs]]
+name = "func_80106190"
+section = ".seg_boot"
+vram = 2148557200
+size = 8
+
+[[input.manual_funcs]]
+name = "func_801061B0"
+section = ".seg_boot"
+vram = 2148557232
+size = 52
+
+[[input.manual_funcs]]
+name = "func_801061E4"
+section = ".seg_boot"
+vram = 2148557284
+size = 32
+
+[[input.manual_funcs]]
+name = "func_80106490"
+section = ".seg_boot"
+vram = 2148557968
+size = 8
+
+[[input.manual_funcs]]
+name = "func_80106498"
+section = ".seg_boot"
+vram = 2148557976
+size = 48
+
+[[input.manual_funcs]]
+name = "func_801064C8"
+section = ".seg_boot"
+vram = 2148558024
+size = 40
+
+[[input.manual_funcs]]
+name = "func_80106504"
+section = ".seg_boot"
+vram = 2148558084
+size = 16
+
+[[input.manual_funcs]]
+name = "func_80106514"
+section = ".seg_boot"
+vram = 2148558100
+size = 36
+
+[[input.manual_funcs]]
+name = "func_80106538"
+section = ".seg_boot"
+vram = 2148558136
+size = 36
+
+[[input.manual_funcs]]
+name = "func_8010655C"
+section = ".seg_boot"
+vram = 2148558172
+size = 116
+
+[[input.manual_funcs]]
+name = "func_801065F4"
+section = ".seg_boot"
+vram = 2148558324
+size = 32
+
+[[input.manual_funcs]]
+name = "func_80106614"
+section = ".seg_boot"
+vram = 2148558356
+size = 32
+
+[[input.manual_funcs]]
+name = "func_80106634"
+section = ".seg_boot"
+vram = 2148558388
+size = 8
+
+[[input.manual_funcs]]
+name = "func_8010663C"
+section = ".seg_boot"
+vram = 2148558396
+size = 92
+
+[[input.manual_funcs]]
+name = "func_80106698"
+section = ".seg_boot"
+vram = 2148558488
+size = 124
+
+[[input.manual_funcs]]
+name = "func_80106734"
+section = ".seg_boot"
+vram = 2148558644
+size = 8
+
+[[input.manual_funcs]]
+name = "func_8010673C"
+section = ".seg_boot"
+vram = 2148558652
+size = 72
+
+[[input.manual_funcs]]
+name = "func_80106784"
+section = ".seg_boot"
+vram = 2148558724
+size = 8
+
+[[input.manual_funcs]]
+name = "func_8010678C"
+section = ".seg_boot"
+vram = 2148558732
+size = 116
+
+[[input.manual_funcs]]
+name = "func_80106800"
+section = ".seg_boot"
+vram = 2148558848
+size = 716
+
+[[input.manual_funcs]]
+name = "func_80106AD4"
+section = ".seg_boot"
+vram = 2148559572
+size = 1512
+
+[[input.manual_funcs]]
+name = "func_801070BC"
+section = ".seg_boot"
+vram = 2148561084
+size = 716
+
+[[input.manual_funcs]]
+name = "func_80107388"
+section = ".seg_boot"
+vram = 2148561800
+size = 116
+
+[[input.manual_funcs]]
+name = "func_801073FC"
+section = ".seg_boot"
+vram = 2148561916
+size = 740
+
+[[input.manual_funcs]]
+name = "func_801076E0"
+section = ".seg_boot"
+vram = 2148562656
+size = 32
+
+[[input.manual_funcs]]
+name = "func_80107700"
+section = ".seg_boot"
+vram = 2148562688
+size = 80
+
+[[input.manual_funcs]]
+name = "func_80107750"
+section = ".seg_boot"
+vram = 2148562768
+size = 236
+
+[[input.manual_funcs]]
+name = "func_8010783C"
+section = ".seg_boot"
+vram = 2148563004
+size = 272
+
+[[input.manual_funcs]]
+name = "func_8010794C"
+section = ".seg_boot"
+vram = 2148563276
+size = 36
+
+[[input.manual_funcs]]
+name = "func_80107970"
+section = ".seg_boot"
+vram = 2148563312
+size = 36
+
+[[input.manual_funcs]]
+name = "func_80107994"
+section = ".seg_boot"
+vram = 2148563348
+size = 52
+
+[[input.manual_funcs]]
+name = "func_801079C8"
+section = ".seg_boot"
+vram = 2148563400
+size = 64
+
+[[input.manual_funcs]]
+name = "func_80107A08"
+section = ".seg_boot"
+vram = 2148563464
+size = 512
+
+[[input.manual_funcs]]
+name = "func_80107C08"
+section = ".seg_boot"
+vram = 2148563976
+size = 240
+
+[[input.manual_funcs]]
+name = "func_80107CF8"
+section = ".seg_boot"
+vram = 2148564216
+size = 36
+
+[[input.manual_funcs]]
+name = "func_80107D1C"
+section = ".seg_boot"
+vram = 2148564252
+size = 36
+
+[[input.manual_funcs]]
+name = "func_80107D40"
+section = ".seg_boot"
+vram = 2148564288
+size = 36
+
+[[input.manual_funcs]]
+name = "func_80107D64"
+section = ".seg_boot"
+vram = 2148564324
+size = 48
+
+[[input.manual_funcs]]
+name = "func_80107D94"
+section = ".seg_boot"
+vram = 2148564372
+size = 492
+
+[[input.manual_funcs]]
+name = "func_80107F80"
+section = ".seg_boot"
+vram = 2148564864
+size = 256
+
+[[input.manual_funcs]]
+name = "func_80108080"
+section = ".seg_boot"
+vram = 2148565120
+size = 304
+
+[[input.manual_funcs]]
+name = "func_801081B0"
+section = ".seg_boot"
+vram = 2148565424
+size = 56
+
+[[input.manual_funcs]]
+name = "func_801081E8"
+section = ".seg_boot"
+vram = 2148565480
+size = 56
+
+[[input.manual_funcs]]
+name = "func_80108220"
+section = ".seg_boot"
+vram = 2148565536
+size = 60
+
+[[input.manual_funcs]]
+name = "func_8010825C"
+section = ".seg_boot"
+vram = 2148565596
+size = 48
+
+[[input.manual_funcs]]
+name = "func_8010828C"
+section = ".seg_boot"
+vram = 2148565644
+size = 480
+
+[[input.manual_funcs]]
+name = "func_8010846C"
+section = ".seg_boot"
+vram = 2148566124
+size = 60
+
+[[input.manual_funcs]]
+name = "func_801084A8"
+section = ".seg_boot"
+vram = 2148566184
+size = 48
+
+[[input.manual_funcs]]
+name = "func_801084D8"
+section = ".seg_boot"
+vram = 2148566232
+size = 476
+
+[[input.manual_funcs]]
+name = "func_801086E0"
+section = ".seg_boot"
+vram = 2148566752
+size = 80
+
+[[input.manual_funcs]]
+name = "func_80108730"
+section = ".seg_boot"
+vram = 2148566832
+size = 80
+
+[[input.manual_funcs]]
+name = "func_80108780"
+section = ".seg_boot"
+vram = 2148566912
+size = 200
+
+[[input.manual_funcs]]
+name = "func_80108848"
+section = ".seg_boot"
+vram = 2148567112
+size = 64
+
+[[input.manual_funcs]]
+name = "func_80108888"
+section = ".seg_boot"
+vram = 2148567176
+size = 460
+
+[[input.manual_funcs]]
+name = "func_80108A54"
+section = ".seg_boot"
+vram = 2148567636
+size = 184
+
+[[input.manual_funcs]]
+name = "func_80108B0C"
+section = ".seg_boot"
+vram = 2148567820
+size = 48
+
+[[input.manual_funcs]]
+name = "func_80108B3C"
+section = ".seg_boot"
+vram = 2148567868
+size = 360
+
+[[input.manual_funcs]]
+name = "func_80108CA4"
+section = ".seg_boot"
+vram = 2148568228
+size = 184
+
+[[input.manual_funcs]]
+name = "func_80108D5C"
+section = ".seg_boot"
+vram = 2148568412
+size = 64
+
+[[input.manual_funcs]]
+name = "func_80108D9C"
+section = ".seg_boot"
+vram = 2148568476
+size = 488
+
+[[input.manual_funcs]]
+name = "func_80108F84"
+section = ".seg_boot"
+vram = 2148568964
+size = 168
+
+[[input.manual_funcs]]
+name = "func_8010902C"
+section = ".seg_boot"
+vram = 2148569132
+size = 48
+
+[[input.manual_funcs]]
+name = "func_8010905C"
+section = ".seg_boot"
+vram = 2148569180
+size = 396
+
+[[input.manual_funcs]]
+name = "func_801091F0"
+section = ".seg_boot"
+vram = 2148569584
+size = 72
+
+[[input.manual_funcs]]
+name = "func_80109238"
+section = ".seg_boot"
+vram = 2148569656
+size = 84
+
+[[input.manual_funcs]]
+name = "func_8010928C"
+section = ".seg_boot"
+vram = 2148569740
+size = 612
+
+[[input.manual_funcs]]
+name = "func_801094F0"
+section = ".seg_boot"
+vram = 2148570352
+size = 76
+
+[[input.manual_funcs]]
+name = "func_8010953C"
+section = ".seg_boot"
+vram = 2148570428
+size = 60
+
+[[input.manual_funcs]]
+name = "func_80109578"
+section = ".seg_boot"
+vram = 2148570488
+size = 388
+
+[[input.manual_funcs]]
+name = "func_801096FC"
+section = ".seg_boot"
+vram = 2148570876
+size = 236
+
+[[input.manual_funcs]]
+name = "func_801097E8"
+section = ".seg_boot"
+vram = 2148571112
+size = 272
+
+[[input.manual_funcs]]
+name = "func_801098F8"
+section = ".seg_boot"
+vram = 2148571384
+size = 36
+
+[[input.manual_funcs]]
+name = "func_8010991C"
+section = ".seg_boot"
+vram = 2148571420
+size = 36
+
+[[input.manual_funcs]]
+name = "func_80109940"
+section = ".seg_boot"
+vram = 2148571456
+size = 52
+
+[[input.manual_funcs]]
+name = "func_80109974"
+section = ".seg_boot"
+vram = 2148571508
+size = 64
+
+[[input.manual_funcs]]
+name = "func_801099B4"
+section = ".seg_boot"
+vram = 2148571572
+size = 512
+
+[[input.manual_funcs]]
+name = "func_80109BC0"
+section = ".seg_boot"
+vram = 2148572096
+size = 96
+
+[[input.manual_funcs]]
+name = "func_80109C20"
+section = ".seg_boot"
+vram = 2148572192
+size = 160
+
+[[input.manual_funcs]]
+name = "func_80109CC0"
+section = ".seg_boot"
+vram = 2148572352
+size = 88
+
+[[input.manual_funcs]]
+name = "func_80109D18"
+section = ".seg_boot"
+vram = 2148572440
+size = 112
+
+[[input.manual_funcs]]
+name = "func_80109D88"
+section = ".seg_boot"
+vram = 2148572552
+size = 312
+
+[[input.manual_funcs]]
+name = "func_80109EC0"
+section = ".seg_boot"
+vram = 2148572864
+size = 280
+
+[[input.manual_funcs]]
+name = "func_80109FD8"
+section = ".seg_boot"
+vram = 2148573144
+size = 32
+
+[[input.manual_funcs]]
+name = "func_80109FF8"
+section = ".seg_boot"
+vram = 2148573176
+size = 140
+
+[[input.manual_funcs]]
+name = "func_8010A084"
+section = ".seg_boot"
+vram = 2148573316
+size = 32
+
+[[input.manual_funcs]]
+name = "func_8010A0A4"
+section = ".seg_boot"
+vram = 2148573348
+size = 240
+
+[[input.manual_funcs]]
+name = "func_8010A194"
+section = ".seg_boot"
+vram = 2148573588
+size = 240
+
+[[input.manual_funcs]]
+name = "func_8010A284"
+section = ".seg_boot"
+vram = 2148573828
+size = 276
+
+[[input.manual_funcs]]
+name = "func_8010A398"
+section = ".seg_boot"
+vram = 2148574104
+size = 304
+
+[[input.manual_funcs]]
+name = "func_8010A4C8"
+section = ".seg_boot"
+vram = 2148574408
+size = 40
+
+[[input.manual_funcs]]
+name = "func_8010A4F0"
+section = ".seg_boot"
+vram = 2148574448
+size = 320
+
+[[input.manual_funcs]]
+name = "func_8010A630"
+section = ".seg_boot"
+vram = 2148574768
+size = 564
+
+[[input.manual_funcs]]
+name = "func_8010A864"
+section = ".seg_boot"
+vram = 2148575332
+size = 564
+
+[[input.manual_funcs]]
+name = "func_8010AA98"
+section = ".seg_boot"
+vram = 2148575896
+size = 352
+
+[[input.manual_funcs]]
+name = "func_8010ABF8"
+section = ".seg_boot"
+vram = 2148576248
+size = 344
+
+[[input.manual_funcs]]
+name = "func_8010AD50"
+section = ".seg_boot"
+vram = 2148576592
+size = 208
+
+[[input.manual_funcs]]
+name = "func_8010AE20"
+section = ".seg_boot"
+vram = 2148576800
+size = 100
+
+[[input.manual_funcs]]
+name = "func_8010AE84"
+section = ".seg_boot"
+vram = 2148576900
+size = 100
+
+[[input.manual_funcs]]
+name = "func_8010AEE8"
+section = ".seg_boot"
+vram = 2148577000
+size = 88
+
+[[input.manual_funcs]]
+name = "func_8010AF40"
+section = ".seg_boot"
+vram = 2148577088
+size = 88
+
+[[input.manual_funcs]]
+name = "func_8010AF98"
+section = ".seg_boot"
+vram = 2148577176
+size = 68
+
+[[input.manual_funcs]]
+name = "func_8010AFDC"
+section = ".seg_boot"
+vram = 2148577244
+size = 620
+
+[[input.manual_funcs]]
+name = "func_8010B248"
+section = ".seg_boot"
+vram = 2148577864
+size = 348
+
+[[input.manual_funcs]]
+name = "func_8010B3B0"
+section = ".seg_boot"
+vram = 2148578224
+size = 44
+
+[[input.manual_funcs]]
+name = "func_8010B3DC"
+section = ".seg_boot"
+vram = 2148578268
+size = 108
+
+[[input.manual_funcs]]
+name = "func_8010B448"
+section = ".seg_boot"
+vram = 2148578376
+size = 96
+
+[[input.manual_funcs]]
+name = "func_8010B4A8"
+section = ".seg_boot"
+vram = 2148578472
+size = 212
+
+[[input.manual_funcs]]
+name = "func_8010B57C"
+section = ".seg_boot"
+vram = 2148578684
+size = 88
+
+[[input.manual_funcs]]
+name = "func_8010B5D4"
+section = ".seg_boot"
+vram = 2148578772
+size = 44
+
+[[input.manual_funcs]]
+name = "func_8010B600"
+section = ".seg_boot"
+vram = 2148578816
+size = 48
+
+[[input.manual_funcs]]
+name = "func_8010B630"
+section = ".seg_boot"
+vram = 2148578864
+size = 88
+
+[[input.manual_funcs]]
+name = "func_8010B688"
+section = ".seg_boot"
+vram = 2148578952
+size = 44
+
+[[input.manual_funcs]]
+name = "func_8010B6B4"
+section = ".seg_boot"
+vram = 2148578996
+size = 88
+
+[[input.manual_funcs]]
+name = "func_8010B70C"
+section = ".seg_boot"
+vram = 2148579084
+size = 44
+
+[[input.manual_funcs]]
+name = "func_8010B738"
+section = ".seg_boot"
+vram = 2148579128
+size = 44
+
+[[input.manual_funcs]]
+name = "func_8010B764"
+section = ".seg_boot"
+vram = 2148579172
+size = 44
+
+[[input.manual_funcs]]
+name = "func_8010B790"
+section = ".seg_boot"
+vram = 2148579216
+size = 88
+
+[[input.manual_funcs]]
+name = "func_8010B7E8"
+section = ".seg_boot"
+vram = 2148579304
+size = 44
+
+[[input.manual_funcs]]
+name = "func_8010B814"
+section = ".seg_boot"
+vram = 2148579348
+size = 88
+
+[[input.manual_funcs]]
+name = "func_8010B86C"
+section = ".seg_boot"
+vram = 2148579436
+size = 44
+
+[[input.manual_funcs]]
+name = "func_8010B898"
+section = ".seg_boot"
+vram = 2148579480
+size = 88
+
+[[input.manual_funcs]]
+name = "func_8010B8F0"
+section = ".seg_boot"
+vram = 2148579568
+size = 44
+
+[[input.manual_funcs]]
+name = "func_8010B91C"
+section = ".seg_boot"
+vram = 2148579612
+size = 108
+
+[[input.manual_funcs]]
+name = "func_8010B988"
+section = ".seg_boot"
+vram = 2148579720
+size = 96
+
+[[input.manual_funcs]]
+name = "func_8010B9E8"
+section = ".seg_boot"
+vram = 2148579816
+size = 108
+
+[[input.manual_funcs]]
+name = "func_8010BA68"
+section = ".seg_boot"
+vram = 2148579944
+size = 72
+
+[[input.manual_funcs]]
+name = "func_8010BAF4"
+section = ".seg_boot"
+vram = 2148580084
+size = 1240
+
+[[input.manual_funcs]]
+name = "func_8010BFDC"
+section = ".seg_boot"
+vram = 2148581340
+size = 8
+
+[[input.manual_funcs]]
+name = "func_8010BFE4"
+section = ".seg_boot"
+vram = 2148581348
+size = 36
+
+[[input.manual_funcs]]
+name = "func_8010C014"
+section = ".seg_boot"
+vram = 2148581396
+size = 8
+
+[[input.manual_funcs]]
+name = "func_8010C01C"
+section = ".seg_boot"
+vram = 2148581404
+size = 64
+
+[[input.manual_funcs]]
+name = "func_8010C05C"
+section = ".seg_boot"
+vram = 2148581468
+size = 8
+
+[[input.manual_funcs]]
+name = "func_8010C064"
+section = ".seg_boot"
+vram = 2148581476
+size = 8
+
+[[input.manual_funcs]]
+name = "func_8010C06C"
+section = ".seg_boot"
+vram = 2148581484
+size = 12
+
+[[input.manual_funcs]]
+name = "func_8010C078"
+section = ".seg_boot"
+vram = 2148581496
+size = 8
+
+[[input.manual_funcs]]
+name = "func_8010C080"
+section = ".seg_boot"
+vram = 2148581504
+size = 12
+
+[[input.manual_funcs]]
+name = "func_8010C08C"
+section = ".seg_boot"
+vram = 2148581516
+size = 16
+
+[[input.manual_funcs]]
+name = "func_8010C09C"
+section = ".seg_boot"
+vram = 2148581532
+size = 8
+
+[[input.manual_funcs]]
+name = "func_8010C0A8"
+section = ".seg_boot"
+vram = 2148581544
+size = 52
+
+[[input.manual_funcs]]
+name = "func_8010C0DC"
+section = ".seg_boot"
+vram = 2148581596
+size = 8
+
+[[input.manual_funcs]]
+name = "func_8010C0E8"
+section = ".seg_boot"
+vram = 2148581608
+size = 52
+
+[[input.manual_funcs]]
+name = "func_8010C11C"
+section = ".seg_boot"
+vram = 2148581660
+size = 8
+
+[[input.manual_funcs]]
+name = "func_8010C124"
+section = ".seg_boot"
+vram = 2148581668
+size = 116
+
+[[input.manual_funcs]]
+name = "func_8010C198"
+section = ".seg_boot"
+vram = 2148581784
+size = 8
+
+[[input.manual_funcs]]
+name = "func_8010C1F0"
+section = ".seg_boot"
+vram = 2148581872
+size = 44
+
+[[input.manual_funcs]]
+name = "func_8010C21C"
+section = ".seg_boot"
+vram = 2148581916
+size = 24
+
+[[input.manual_funcs]]
+name = "func_8010C234"
+section = ".seg_boot"
+vram = 2148581940
+size = 12
+
+[[input.manual_funcs]]
+name = "func_8010C24C"
+section = ".seg_boot"
+vram = 2148581964
+size = 20
+
+[[input.manual_funcs]]
+name = "func_8010C260"
+section = ".seg_boot"
+vram = 2148581984
+size = 84
+
+[[input.manual_funcs]]
+name = "func_8010C2B4"
+section = ".seg_boot"
+vram = 2148582068
+size = 60
+
+[[input.manual_funcs]]
+name = "func_8010C2FC"
+section = ".seg_boot"
+vram = 2148582140
+size = 8
+
+[[input.manual_funcs]]
+name = "func_8010C340"
+section = ".seg_boot"
+vram = 2148582208
+size = 416
+
+[[input.manual_funcs]]
+name = "func_8010C4E0"
+section = ".seg_boot"
+vram = 2148582624
+size = 412
+
+[[input.manual_funcs]]
+name = "func_8010C67C"
+section = ".seg_boot"
+vram = 2148583036
+size = 76
+
+[[input.manual_funcs]]
+name = "func_8010C6C8"
+section = ".seg_boot"
+vram = 2148583112
+size = 412
+
+[[input.manual_funcs]]
+name = "func_8010C864"
+section = ".seg_boot"
+vram = 2148583524
+size = 412
+
+[[input.manual_funcs]]
+name = "func_8010CA00"
+section = ".seg_boot"
+vram = 2148583936
+size = 48
+
+[[input.manual_funcs]]
+name = "func_8010CA30"
+section = ".seg_boot"
+vram = 2148583984
+size = 88
+
+[[input.manual_funcs]]
+name = "func_8010CA88"
+section = ".seg_boot"
+vram = 2148584072
+size = 8
+
+[[input.manual_funcs]]
+name = "func_8010CA94"
+section = ".seg_boot"
+vram = 2148584084
+size = 160
+
+[[input.manual_funcs]]
+name = "func_8010CB34"
+section = ".seg_boot"
+vram = 2148584244
+size = 68
+
+[[input.manual_funcs]]
+name = "func_8010CB78"
+section = ".seg_boot"
+vram = 2148584312
+size = 196
+
+[[input.manual_funcs]]
+name = "func_8010CC40"
+section = ".seg_boot"
+vram = 2148584512
+size = 36
+
+[[input.manual_funcs]]
+name = "func_8010CC64"
+section = ".seg_boot"
+vram = 2148584548
+size = 36
+
+[[input.manual_funcs]]
+name = "func_8010CC88"
+section = ".seg_boot"
+vram = 2148584584
+size = 56
+
+[[input.manual_funcs]]
+name = "func_8010CCC0"
+section = ".seg_boot"
+vram = 2148584640
+size = 84
+
+[[input.manual_funcs]]
+name = "func_8010CD14"
+section = ".seg_boot"
+vram = 2148584724
+size = 112
+
+[[input.manual_funcs]]
+name = "func_8010CD84"
+section = ".seg_boot"
+vram = 2148584836
+size = 128
+
+[[input.manual_funcs]]
+name = "func_8010CE5C"
+section = ".seg_boot"
+vram = 2148585052
+size = 380
+
+[[input.manual_funcs]]
+name = "func_8010D0AC"
+section = ".seg_boot"
+vram = 2148585644
+size = 284
+
+[[input.manual_funcs]]
+name = "func_8010D56C"
+section = ".seg_boot"
+vram = 2148586860
+size = 412
+
+[[input.manual_funcs]]
+name = "func_8010DB88"
+section = ".seg_boot"
+vram = 2148588424
+size = 656
+
+[[input.manual_funcs]]
+name = "func_8010DE18"
+section = ".seg_boot"
+vram = 2148589080
+size = 100
+
+[[input.manual_funcs]]
+name = "func_8010DF70"
+section = ".seg_boot"
+vram = 2148589424
+size = 92
+
+[[input.manual_funcs]]
+name = "func_8010DFCC"
+section = ".seg_boot"
+vram = 2148589516
+size = 280
+
+[[input.manual_funcs]]
+name = "func_8010E0EC"
+section = ".seg_boot"
+vram = 2148589804
+size = 920
+
+[[input.manual_funcs]]
+name = "func_8010E490"
+section = ".seg_boot"
+vram = 2148590736
+size = 56
+
+[[input.manual_funcs]]
+name = "func_8010E4C8"
+section = ".seg_boot"
+vram = 2148590792
+size = 12
+
+[[input.manual_funcs]]
+name = "func_8010E4D4"
+section = ".seg_boot"
+vram = 2148590804
+size = 48
+
+[[input.manual_funcs]]
+name = "func_8010E504"
+section = ".seg_boot"
+vram = 2148590852
+size = 12
+
+[[input.manual_funcs]]
+name = "func_8010E510"
+section = ".seg_boot"
+vram = 2148590864
+size = 216
+
+[[input.manual_funcs]]
+name = "func_8010E5E8"
+section = ".seg_boot"
+vram = 2148591080
+size = 316
+
+[[input.manual_funcs]]
+name = "func_8010E724"
+section = ".seg_boot"
+vram = 2148591396
+size = 12
+
+[[input.manual_funcs]]
+name = "func_8010E730"
+section = ".seg_boot"
+vram = 2148591408
+size = 16
+
+[[input.manual_funcs]]
+name = "func_8010E740"
+section = ".seg_boot"
+vram = 2148591424
+size = 100
+
+[[input.manual_funcs]]
+name = "func_8010E7A4"
+section = ".seg_boot"
+vram = 2148591524
+size = 820
+
+[[input.manual_funcs]]
+name = "func_8010EAD8"
+section = ".seg_boot"
+vram = 2148592344
+size = 708
+
+[[input.manual_funcs]]
+name = "func_8010EDA4"
+section = ".seg_boot"
+vram = 2148593060
+size = 312
+
+[[input.manual_funcs]]
+name = "func_8010EEEC"
+section = ".seg_boot"
+vram = 2148593388
+size = 152
+
+[[input.manual_funcs]]
+name = "func_8010EF84"
+section = ".seg_boot"
+vram = 2148593540
+size = 420
+
+[[input.manual_funcs]]
+name = "func_8010F154"
+section = ".seg_boot"
+vram = 2148594004
+size = 676
+
+[[input.manual_funcs]]
+name = "func_8010F408"
+section = ".seg_boot"
+vram = 2148594696
+size = 564
+
+[[input.manual_funcs]]
+name = "func_8010F63C"
+section = ".seg_boot"
+vram = 2148595260
+size = 420
+
+[[input.manual_funcs]]
+name = "func_8010F7E0"
+section = ".seg_boot"
+vram = 2148595680
+size = 312
+
+[[input.manual_funcs]]
+name = "func_8010F918"
+section = ".seg_boot"
+vram = 2148595992
+size = 340
+
+[[input.manual_funcs]]
+name = "func_8010FA74"
+section = ".seg_boot"
+vram = 2148596340
+size = 176
+
+[[input.manual_funcs]]
+name = "func_8010FB24"
+section = ".seg_boot"
+vram = 2148596516
+size = 276
+
+[[input.manual_funcs]]
+name = "func_8010FC38"
+section = ".seg_boot"
+vram = 2148596792
+size = 196
+
+[[input.manual_funcs]]
+name = "func_8010FCFC"
+section = ".seg_boot"
+vram = 2148596988
+size = 200
+
+[[input.manual_funcs]]
+name = "func_8010FDC4"
+section = ".seg_boot"
+vram = 2148597188
+size = 360
+
+[[input.manual_funcs]]
+name = "func_8010FF2C"
+section = ".seg_boot"
+vram = 2148597548
+size = 8
+
+[[input.manual_funcs]]
+name = "func_8010FF40"
+section = ".seg_boot"
+vram = 2148597568
+size = 552
+
+[[input.manual_funcs]]
+name = "func_80110168"
+section = ".seg_boot"
+vram = 2148598120
+size = 384
+
+[[input.manual_funcs]]
+name = "func_80110300"
+section = ".seg_boot"
+vram = 2148598528
+size = 240
+
+[[input.manual_funcs]]
+name = "func_801103F0"
+section = ".seg_boot"
+vram = 2148598768
+size = 8
+
+[[input.manual_funcs]]
+name = "func_801103F8"
+section = ".seg_boot"
+vram = 2148598776
+size = 48
+
+[[input.manual_funcs]]
+name = "func_8011043C"
+section = ".seg_boot"
+vram = 2148598844
+size = 16
+
+[[input.manual_funcs]]
+name = "func_8011044C"
+section = ".seg_boot"
+vram = 2148598860
+size = 44
+
+[[input.manual_funcs]]
+name = "func_80110478"
+section = ".seg_boot"
+vram = 2148598904
+size = 8
+
+[[input.manual_funcs]]
+name = "func_80110484"
+section = ".seg_boot"
+vram = 2148598916
+size = 100
+
+[[input.manual_funcs]]
+name = "func_801104E8"
+section = ".seg_boot"
+vram = 2148599016
+size = 8
+
+[[input.manual_funcs]]
+name = "func_801104F0"
+section = ".seg_boot"
+vram = 2148599024
+size = 76
+
+[[input.manual_funcs]]
+name = "func_8011053C"
+section = ".seg_boot"
+vram = 2148599100
+size = 1044
+
+[[input.manual_funcs]]
+name = "func_8011095C"
+section = ".seg_boot"
+vram = 2148600156
+size = 184
+
+[[input.manual_funcs]]
+name = "func_80110A18"
+section = ".seg_boot"
+vram = 2148600344
+size = 444
+
+[[input.manual_funcs]]
+name = "func_80110BD4"
+section = ".seg_boot"
+vram = 2148600788
+size = 36
+
+[[input.manual_funcs]]
+name = "func_80110BF8"
+section = ".seg_boot"
+vram = 2148600824
+size = 8
+
+[[input.manual_funcs]]
+name = "func_80110C00"
+section = ".seg_boot"
+vram = 2148600832
+size = 180
+
+[[input.manual_funcs]]
+name = "func_80110CB4"
+section = ".seg_boot"
+vram = 2148601012
+size = 8
+
+[[input.manual_funcs]]
+name = "func_80110CBC"
+section = ".seg_boot"
+vram = 2148601020
+size = 132
+
+[[input.manual_funcs]]
+name = "func_80110D40"
+section = ".seg_boot"
+vram = 2148601152
+size = 8
+
+[[input.manual_funcs]]
+name = "func_80110D48"
+section = ".seg_boot"
+vram = 2148601160
+size = 120
+
+[[input.manual_funcs]]
+name = "func_80110DC0"
+section = ".seg_boot"
+vram = 2148601280
+size = 120
+
+[[input.manual_funcs]]
+name = "func_80110E38"
+section = ".seg_boot"
+vram = 2148601400
+size = 172
+
+[[input.manual_funcs]]
+name = "func_80110EE4"
+section = ".seg_boot"
+vram = 2148601572
+size = 116
+
+[[input.manual_funcs]]
+name = "func_80110F60"
+section = ".seg_boot"
+vram = 2148601696
+size = 124
+
+[[input.manual_funcs]]
+name = "func_80110FDC"
+section = ".seg_boot"
+vram = 2148601820
+size = 176
+
+[[input.manual_funcs]]
+name = "func_8011108C"
+section = ".seg_boot"
+vram = 2148601996
+size = 124
+
+[[input.manual_funcs]]
+name = "func_80111110"
+section = ".seg_boot"
+vram = 2148602128
+size = 32
+
+[[input.manual_funcs]]
+name = "func_80111130"
+section = ".seg_boot"
+vram = 2148602160
+size = 32
+
+[[input.manual_funcs]]
+name = "func_80111150"
+section = ".seg_boot"
+vram = 2148602192
+size = 52
+
+[[input.manual_funcs]]
+name = "func_80111184"
+section = ".seg_boot"
+vram = 2148602244
+size = 84
+
+[[input.manual_funcs]]
+name = "func_801111E0"
+section = ".seg_boot"
+vram = 2148602336
+size = 624
+
+[[input.manual_funcs]]
+name = "func_80111460"
+section = ".seg_boot"
+vram = 2148602976
+size = 72
+
+[[input.manual_funcs]]
+name = "func_801114A8"
+section = ".seg_boot"
+vram = 2148603048
+size = 136
+
+[[input.manual_funcs]]
+name = "func_80111530"
+section = ".seg_boot"
+vram = 2148603184
+size = 1404
+
+[[input.manual_funcs]]
+name = "func_80111AAC"
+section = ".seg_boot"
+vram = 2148604588
+size = 52
+
+[[input.manual_funcs]]
+name = "func_80111AE0"
+section = ".seg_boot"
+vram = 2148604640
+size = 72
+
+[[input.manual_funcs]]
+name = "func_80111B28"
+section = ".seg_boot"
+vram = 2148604712
+size = 676
+
+[[input.manual_funcs]]
+name = "func_80111DCC"
+section = ".seg_boot"
+vram = 2148605388
+size = 244
+
+[[input.manual_funcs]]
+name = "func_80111EC0"
+section = ".seg_boot"
+vram = 2148605632
+size = 116
+
+[[input.manual_funcs]]
+name = "func_80111F34"
+section = ".seg_boot"
+vram = 2148605748
+size = 196
+
+[[input.manual_funcs]]
+name = "func_80111FF8"
+section = ".seg_boot"
+vram = 2148605944
+size = 468
+
+[[input.manual_funcs]]
+name = "func_801121CC"
+section = ".seg_boot"
+vram = 2148606412
+size = 420
+
+[[input.manual_funcs]]
+name = "func_80112370"
+section = ".seg_boot"
+vram = 2148606832
+size = 188
+
+[[input.manual_funcs]]
+name = "func_8011242C"
+section = ".seg_boot"
+vram = 2148607020
+size = 1144
+
+[[input.manual_funcs]]
+name = "func_801128A4"
+section = ".seg_boot"
+vram = 2148608164
+size = 252
+
+[[input.manual_funcs]]
+name = "func_801129A0"
+section = ".seg_boot"
+vram = 2148608416
+size = 212
+
+[[input.manual_funcs]]
+name = "func_80112A90"
+section = ".seg_boot"
+vram = 2148608656
+size = 168
+
+[[input.manual_funcs]]
+name = "func_80112B38"
+section = ".seg_boot"
+vram = 2148608824
+size = 60
+
+[[input.manual_funcs]]
+name = "func_80112B74"
+section = ".seg_boot"
+vram = 2148608884
+size = 204
+
+[[input.manual_funcs]]
+name = "func_80112C40"
+section = ".seg_boot"
+vram = 2148609088
+size = 124
+
+[[input.manual_funcs]]
+name = "func_80112CBC"
+section = ".seg_boot"
+vram = 2148609212
+size = 104
+
+[[input.manual_funcs]]
+name = "func_80112D24"
+section = ".seg_boot"
+vram = 2148609316
+size = 352
+
+[[input.manual_funcs]]
+name = "func_80112E84"
+section = ".seg_boot"
+vram = 2148609668
+size = 96
+
+[[input.manual_funcs]]
+name = "func_80112EE4"
+section = ".seg_boot"
+vram = 2148609764
+size = 740
+
+[[input.manual_funcs]]
+name = "func_801131C8"
+section = ".seg_boot"
+vram = 2148610504
+size = 864
+
+[[input.manual_funcs]]
+name = "func_80113528"
+section = ".seg_boot"
+vram = 2148611368
+size = 104
+
+[[input.manual_funcs]]
+name = "func_80113590"
+section = ".seg_boot"
+vram = 2148611472
+size = 188
+
+[[input.manual_funcs]]
+name = "func_8011364C"
+section = ".seg_boot"
+vram = 2148611660
+size = 48
+
+[[input.manual_funcs]]
+name = "func_8011372C"
+section = ".seg_boot"
+vram = 2148611884
+size = 52
+
+[[input.manual_funcs]]
+name = "func_801137C4"
+section = ".seg_boot"
+vram = 2148612036
+size = 640
+
+[[input.manual_funcs]]
+name = "func_80113A44"
+section = ".seg_boot"
+vram = 2148612676
+size = 144
+
+[[input.manual_funcs]]
+name = "func_80113AE0"
+section = ".seg_boot"
+vram = 2148612832
+size = 212
+
+[[input.manual_funcs]]
+name = "func_80113BB4"
+section = ".seg_boot"
+vram = 2148613044
+size = 236
+
+[[input.manual_funcs]]
+name = "func_80113CA0"
+section = ".seg_boot"
+vram = 2148613280
+size = 120
+
+[[input.manual_funcs]]
+name = "func_80113D18"
+section = ".seg_boot"
+vram = 2148613400
+size = 200
+
+[[input.manual_funcs]]
+name = "func_80113DE0"
+section = ".seg_boot"
+vram = 2148613600
+size = 148
+
+[[input.manual_funcs]]
+name = "func_80113E80"
+section = ".seg_boot"
+vram = 2148613760
+size = 92
+
+[[input.manual_funcs]]
+name = "func_80113EDC"
+section = ".seg_boot"
+vram = 2148613852
+size = 92
+
+[[input.manual_funcs]]
+name = "func_80113F38"
+section = ".seg_boot"
+vram = 2148613944
+size = 160
+
+[[input.manual_funcs]]
+name = "func_80113FDC"
+section = ".seg_boot"
+vram = 2148614108
+size = 160
+
+[[input.manual_funcs]]
+name = "func_80114080"
+section = ".seg_boot"
+vram = 2148614272
+size = 116
+
+[[input.manual_funcs]]
+name = "func_80114100"
+section = ".seg_boot"
+vram = 2148614400
+size = 208
+
+[[input.manual_funcs]]
+name = "func_801141D0"
+section = ".seg_boot"
+vram = 2148614608
+size = 216
+
+[[input.manual_funcs]]
+name = "func_801142A8"
+section = ".seg_boot"
+vram = 2148614824
+size = 156
+
+[[input.manual_funcs]]
+name = "func_80114350"
+section = ".seg_boot"
+vram = 2148614992
+size = 184
+
+[[input.manual_funcs]]
+name = "func_80114408"
+section = ".seg_boot"
+vram = 2148615176
+size = 72
+
+[[input.manual_funcs]]
+name = "func_80114450"
+section = ".seg_boot"
+vram = 2148615248
+size = 72
+
+[[input.manual_funcs]]
+name = "func_80114498"
+section = ".seg_boot"
+vram = 2148615320
+size = 68
+
+[[input.manual_funcs]]
+name = "func_801144DC"
+section = ".seg_boot"
+vram = 2148615388
+size = 68
+
+[[input.manual_funcs]]
+name = "func_80114520"
+section = ".seg_boot"
+vram = 2148615456
+size = 772
+
+[[input.manual_funcs]]
+name = "func_80114824"
+section = ".seg_boot"
+vram = 2148616228
+size = 444
+
+[[input.manual_funcs]]
+name = "func_801149E0"
+section = ".seg_boot"
+vram = 2148616672
+size = 44
+
+[[input.manual_funcs]]
+name = "func_80114A0C"
+section = ".seg_boot"
+vram = 2148616716
+size = 976
+
+[[input.manual_funcs]]
+name = "func_80114DDC"
+section = ".seg_boot"
+vram = 2148617692
+size = 168
+
+[[input.manual_funcs]]
+name = "func_80114E84"
+section = ".seg_boot"
+vram = 2148617860
+size = 184
+
+[[input.manual_funcs]]
+name = "func_80114F40"
+section = ".seg_boot"
+vram = 2148618048
+size = 52
+
+[[input.manual_funcs]]
+name = "func_80114F74"
+section = ".seg_boot"
+vram = 2148618100
+size = 280
+
+[[input.manual_funcs]]
+name = "func_8011508C"
+section = ".seg_boot"
+vram = 2148618380
+size = 216
+
+[[input.manual_funcs]]
+name = "func_80115164"
+section = ".seg_boot"
+vram = 2148618596
+size = 92
+
+[[input.manual_funcs]]
+name = "func_801151C0"
+section = ".seg_boot"
+vram = 2148618688
+size = 484
+
+[[input.manual_funcs]]
+name = "func_801153B0"
+section = ".seg_boot"
+vram = 2148619184
+size = 172
+
+[[input.manual_funcs]]
+name = "func_8011545C"
+section = ".seg_boot"
+vram = 2148619356
+size = 292
+
+[[input.manual_funcs]]
+name = "func_80115590"
+section = ".seg_boot"
+vram = 2148619664
+size = 332
+
+[[input.manual_funcs]]
+name = "func_801156E0"
+section = ".seg_boot"
+vram = 2148620000
+size = 32
+
+[[input.manual_funcs]]
+name = "func_80115700"
+section = ".seg_boot"
+vram = 2148620032
+size = 32
+
+[[input.manual_funcs]]
+name = "func_80115720"
+section = ".seg_boot"
+vram = 2148620064
+size = 16
+
+[[input.manual_funcs]]
+name = "func_80115730"
+section = ".seg_boot"
+vram = 2148620080
+size = 444
+
+[[input.manual_funcs]]
+name = "func_801158EC"
+section = ".seg_boot"
+vram = 2148620524
+size = 472
+
+[[input.manual_funcs]]
+name = "func_80115AC4"
+section = ".seg_boot"
+vram = 2148620996
+size = 332
+
+[[input.manual_funcs]]
+name = "func_80115C10"
+section = ".seg_boot"
+vram = 2148621328
+size = 452
+
+[[input.manual_funcs]]
+name = "func_80115DD4"
+section = ".seg_boot"
+vram = 2148621780
+size = 348
+
+[[input.manual_funcs]]
+name = "func_80115F30"
+section = ".seg_boot"
+vram = 2148622128
+size = 564
+
+[[input.manual_funcs]]
+name = "func_80116164"
+section = ".seg_boot"
+vram = 2148622692
+size = 60
+
+[[input.manual_funcs]]
+name = "func_801161A0"
+section = ".seg_boot"
+vram = 2148622752
+size = 144
+
+[[input.manual_funcs]]
+name = "func_80116230"
+section = ".seg_boot"
+vram = 2148622896
+size = 36
+
+[[input.manual_funcs]]
+name = "func_80116254"
+section = ".seg_boot"
+vram = 2148622932
+size = 176
+
+[[input.manual_funcs]]
+name = "func_80116304"
+section = ".seg_boot"
+vram = 2148623108
+size = 156
+
+[[input.manual_funcs]]
+name = "func_801163A0"
+section = ".seg_boot"
+vram = 2148623264
+size = 796
+
+[[input.manual_funcs]]
+name = "func_801166BC"
+section = ".seg_boot"
+vram = 2148624060
+size = 1356
+
+[[input.manual_funcs]]
+name = "func_80116C10"
+section = ".seg_boot"
+vram = 2148625424
+size = 380
+
+[[input.manual_funcs]]
+name = "func_80116D8C"
+section = ".seg_boot"
+vram = 2148625804
+size = 320
+
+[[input.manual_funcs]]
+name = "func_80116ECC"
+section = ".seg_boot"
+vram = 2148626124
+size = 236
+
+[[input.manual_funcs]]
+name = "func_80116FB8"
+section = ".seg_boot"
+vram = 2148626360
+size = 196
+
+[[input.manual_funcs]]
+name = "func_80117080"
+section = ".seg_boot"
+vram = 2148626560
+size = 16
+
+[[input.manual_funcs]]
+name = "func_80117090"
+section = ".seg_boot"
+vram = 2148626576
+size = 44
+
+[[input.manual_funcs]]
+name = "func_801170BC"
+section = ".seg_boot"
+vram = 2148626620
+size = 36
+
+[[input.manual_funcs]]
+name = "func_801170E0"
+section = ".seg_boot"
+vram = 2148626656
+size = 48
+
+[[input.manual_funcs]]
+name = "func_80117110"
+section = ".seg_boot"
+vram = 2148626704
+size = 156
+
+[[input.manual_funcs]]
+name = "func_801171AC"
+section = ".seg_boot"
+vram = 2148626860
+size = 164
+
+[[input.manual_funcs]]
+name = "func_80117250"
+section = ".seg_boot"
+vram = 2148627024
+size = 1044
+
+[[input.manual_funcs]]
+name = "func_80117664"
+section = ".seg_boot"
+vram = 2148628068
+size = 228
+
+[[input.manual_funcs]]
+name = "func_80117748"
+section = ".seg_boot"
+vram = 2148628296
+size = 48
+
+[[input.manual_funcs]]
+name = "func_80117778"
+section = ".seg_boot"
+vram = 2148628344
+size = 316
+
+[[input.manual_funcs]]
+name = "func_801178B4"
+section = ".seg_boot"
+vram = 2148628660
+size = 152
+
+[[input.manual_funcs]]
+name = "func_8011794C"
+section = ".seg_boot"
+vram = 2148628812
+size = 384
+
+[[input.manual_funcs]]
+name = "func_80117AD0"
+section = ".seg_boot"
+vram = 2148629200
+size = 184
+
+[[input.manual_funcs]]
+name = "func_80117B88"
+section = ".seg_boot"
+vram = 2148629384
+size = 120
+
+[[input.manual_funcs]]
+name = "func_80117C00"
+section = ".seg_boot"
+vram = 2148629504
+size = 172
+
+[[input.manual_funcs]]
+name = "func_80117CAC"
+section = ".seg_boot"
+vram = 2148629676
+size = 52
+
+[[input.manual_funcs]]
+name = "func_80117D00"
+section = ".seg_boot"
+vram = 2148629760
+size = 180
+
+[[input.manual_funcs]]
+name = "func_80117DB4"
+section = ".seg_boot"
+vram = 2148629940
+size = 56
+
+[[input.manual_funcs]]
+name = "func_80117DEC"
+section = ".seg_boot"
+vram = 2148629996
+size = 208
+
+[[input.manual_funcs]]
+name = "func_80117EBC"
+section = ".seg_boot"
+vram = 2148630204
+size = 196
+
+[[input.manual_funcs]]
+name = "func_80117F80"
+section = ".seg_boot"
+vram = 2148630400
+size = 172
+
+[[input.manual_funcs]]
+name = "func_8011802C"
+section = ".seg_boot"
+vram = 2148630572
+size = 192
+
+[[input.manual_funcs]]
+name = "func_801180EC"
+section = ".seg_boot"
+vram = 2148630764
+size = 3524
+
+[[input.manual_funcs]]
+name = "func_80118EB0"
+section = ".seg_boot"
+vram = 2148634288
+size = 380
+
+[[input.manual_funcs]]
+name = "func_8011902C"
+section = ".seg_boot"
+vram = 2148634668
+size = 868
+
+[[input.manual_funcs]]
+name = "func_80119390"
+section = ".seg_boot"
+vram = 2148635536
+size = 168
+
+[[input.manual_funcs]]
+name = "func_80119444"
+section = ".seg_boot"
+vram = 2148635716
+size = 184
+
+[[input.manual_funcs]]
+name = "func_801194FC"
+section = ".seg_boot"
+vram = 2148635900
+size = 356
+
+[[input.manual_funcs]]
+name = "func_80119660"
+section = ".seg_boot"
+vram = 2148636256
+size = 200
+
+[[input.manual_funcs]]
+name = "func_80119728"
+section = ".seg_boot"
+vram = 2148636456
+size = 408
+
+[[input.manual_funcs]]
+name = "func_801198C0"
+section = ".seg_boot"
+vram = 2148636864
+size = 620
+
+[[input.manual_funcs]]
+name = "func_80119B2C"
+section = ".seg_boot"
+vram = 2148637484
+size = 84
+
+[[input.manual_funcs]]
+name = "func_80119B80"
+section = ".seg_boot"
+vram = 2148637568
+size = 84
+
+[[input.manual_funcs]]
+name = "func_80119BE0"
+section = ".seg_boot"
+vram = 2148637664
+size = 780
+
+[[input.manual_funcs]]
+name = "func_80119EEC"
+section = ".seg_boot"
+vram = 2148638444
+size = 336
+
+[[input.manual_funcs]]
+name = "func_8011A03C"
+section = ".seg_boot"
+vram = 2148638780
+size = 216
+
+[[input.manual_funcs]]
+name = "func_8011A114"
+section = ".seg_boot"
+vram = 2148638996
+size = 144
+
+[[input.manual_funcs]]
+name = "func_8011A1A4"
+section = ".seg_boot"
+vram = 2148639140
+size = 68
+
+[[input.manual_funcs]]
+name = "func_8011A1E8"
+section = ".seg_boot"
+vram = 2148639208
+size = 56
+
+[[input.manual_funcs]]
+name = "func_8011A220"
+section = ".seg_boot"
+vram = 2148639264
+size = 328
+
+[[input.manual_funcs]]
+name = "func_8011A368"
+section = ".seg_boot"
+vram = 2148639592
+size = 68
+
+[[input.manual_funcs]]
+name = "func_8011A3AC"
+section = ".seg_boot"
+vram = 2148639660
+size = 56
+
+[[input.manual_funcs]]
+name = "func_8011A3E4"
+section = ".seg_boot"
+vram = 2148639716
+size = 88
+
+[[input.manual_funcs]]
+name = "func_8011A43C"
+section = ".seg_boot"
+vram = 2148639804
+size = 160
+
+[[input.manual_funcs]]
+name = "func_8011A4DC"
+section = ".seg_boot"
+vram = 2148639964
+size = 448
+
+[[input.manual_funcs]]
+name = "func_8011A69C"
+section = ".seg_boot"
+vram = 2148640412
+size = 64
+
+[[input.manual_funcs]]
+name = "func_8011A6DC"
+section = ".seg_boot"
+vram = 2148640476
+size = 500
+
+[[input.manual_funcs]]
+name = "func_8011A8D0"
+section = ".seg_boot"
+vram = 2148640976
+size = 100
+
+[[input.manual_funcs]]
+name = "func_8011A934"
+section = ".seg_boot"
+vram = 2148641076
+size = 160
+
+[[input.manual_funcs]]
+name = "func_8011A9D4"
+section = ".seg_boot"
+vram = 2148641236
+size = 124
+
+[[input.manual_funcs]]
+name = "func_8011AA50"
+section = ".seg_boot"
+vram = 2148641360
+size = 484
+
+[[input.manual_funcs]]
+name = "func_8011AC34"
+section = ".seg_boot"
+vram = 2148641844
+size = 100
+
+[[input.manual_funcs]]
+name = "func_8011AC98"
+section = ".seg_boot"
+vram = 2148641944
+size = 668
+
+[[input.manual_funcs]]
+name = "func_8011AF3C"
+section = ".seg_boot"
+vram = 2148642620
+size = 1476
+
+[[input.manual_funcs]]
+name = "func_8011B500"
+section = ".seg_boot"
+vram = 2148644096
+size = 92
+
+[[input.manual_funcs]]
+name = "func_8011B55C"
+section = ".seg_boot"
+vram = 2148644188
+size = 84
+
+[[input.manual_funcs]]
+name = "func_8011B5B0"
+section = ".seg_boot"
+vram = 2148644272
+size = 148
+
+[[input.manual_funcs]]
+name = "func_8011B648"
+section = ".seg_boot"
+vram = 2148644424
+size = 116
+
+[[input.manual_funcs]]
+name = "func_8011B710"
+section = ".seg_boot"
+vram = 2148644624
+size = 2828
+
+[[input.manual_funcs]]
+name = "func_8011C21C"
+section = ".seg_boot"
+vram = 2148647452
+size = 896
+
+[[input.manual_funcs]]
+name = "func_8011C59C"
+section = ".seg_boot"
+vram = 2148648348
+size = 300
+
+[[input.manual_funcs]]
+name = "func_8011C6C8"
+section = ".seg_boot"
+vram = 2148648648
+size = 40
+
+[[input.manual_funcs]]
+name = "func_8011C6F0"
+section = ".seg_boot"
+vram = 2148648688
+size = 140
+
+[[input.manual_funcs]]
+name = "func_8011C77C"
+section = ".seg_boot"
+vram = 2148648828
+size = 2380
+
+[[input.manual_funcs]]
+name = "func_8011D0C8"
+section = ".seg_boot"
+vram = 2148651208
+size = 80
+
+[[input.manual_funcs]]
+name = "func_8011D15C"
+section = ".seg_boot"
+vram = 2148651356
+size = 164
+
+[[input.manual_funcs]]
+name = "func_8011D200"
+section = ".seg_boot"
+vram = 2148651520
+size = 304
+
+[[input.manual_funcs]]
+name = "func_8011D330"
+section = ".seg_boot"
+vram = 2148651824
+size = 88
+
+[[input.manual_funcs]]
+name = "func_8011D388"
+section = ".seg_boot"
+vram = 2148651912
+size = 84
+
+[[input.manual_funcs]]
+name = "func_8011D3E0"
+section = ".seg_boot"
+vram = 2148652000
+size = 500
+
+[[input.manual_funcs]]
+name = "func_8011D5D4"
+section = ".seg_boot"
+vram = 2148652500
+size = 216
+
+[[input.manual_funcs]]
+name = "func_8011D6AC"
+section = ".seg_boot"
+vram = 2148652716
+size = 140
+
+[[input.manual_funcs]]
+name = "func_8011D738"
+section = ".seg_boot"
+vram = 2148652856
+size = 92
+
+[[input.manual_funcs]]
+name = "func_8011D794"
+section = ".seg_boot"
+vram = 2148652948
+size = 120
+
+[[input.manual_funcs]]
+name = "func_8011D80C"
+section = ".seg_boot"
+vram = 2148653068
+size = 164
+
+[[input.manual_funcs]]
+name = "func_8011D8B0"
+section = ".seg_boot"
+vram = 2148653232
+size = 60
+
+[[input.manual_funcs]]
+name = "func_8011D8EC"
+section = ".seg_boot"
+vram = 2148653292
+size = 92
+
+[[input.manual_funcs]]
+name = "func_8011D948"
+section = ".seg_boot"
+vram = 2148653384
+size = 88
+
+[[input.manual_funcs]]
+name = "func_8011D9A0"
+section = ".seg_boot"
+vram = 2148653472
+size = 164
+
+[[input.manual_funcs]]
+name = "func_8011DA44"
+section = ".seg_boot"
+vram = 2148653636
+size = 12
+
+[[input.manual_funcs]]
+name = "func_8011DA50"
+section = ".seg_boot"
+vram = 2148653648
+size = 208
+
+[[input.manual_funcs]]
+name = "func_8011DB28"
+section = ".seg_boot"
+vram = 2148653864
+size = 108
+
+[[input.manual_funcs]]
+name = "func_8011DB94"
+section = ".seg_boot"
+vram = 2148653972
+size = 20
+
+[[input.manual_funcs]]
+name = "func_8011DBA8"
+section = ".seg_boot"
+vram = 2148653992
+size = 40
+
+[[input.manual_funcs]]
+name = "func_8011DBD0"
+section = ".seg_boot"
+vram = 2148654032
+size = 84
+
+[[input.manual_funcs]]
+name = "func_8011DC24"
+section = ".seg_boot"
+vram = 2148654116
+size = 108
+
+[[input.manual_funcs]]
+name = "func_8011DC90"
+section = ".seg_boot"
+vram = 2148654224
+size = 232
+
+[[input.manual_funcs]]
+name = "func_8011DD78"
+section = ".seg_boot"
+vram = 2148654456
+size = 144
+
+[[input.manual_funcs]]
+name = "func_8011DE08"
+section = ".seg_boot"
+vram = 2148654600
+size = 64
+
+[[input.manual_funcs]]
+name = "func_8011DE48"
+section = ".seg_boot"
+vram = 2148654664
+size = 224
+
+[[input.manual_funcs]]
+name = "func_8011DF28"
+section = ".seg_boot"
+vram = 2148654888
+size = 60
+
+[[input.manual_funcs]]
+name = "func_8011DF70"
+section = ".seg_boot"
+vram = 2148654960
+size = 208
+
+[[input.manual_funcs]]
+name = "func_8011E040"
+section = ".seg_boot"
+vram = 2148655168
+size = 100
+
+[[input.manual_funcs]]
+name = "func_8011E0A4"
+section = ".seg_boot"
+vram = 2148655268
+size = 64
+
+[[input.manual_funcs]]
+name = "func_8011E0E4"
+section = ".seg_boot"
+vram = 2148655332
+size = 164
+
+[[input.manual_funcs]]
+name = "func_8011E188"
+section = ".seg_boot"
+vram = 2148655496
+size = 48
+
+[[input.manual_funcs]]
+name = "func_8011E1B8"
+section = ".seg_boot"
+vram = 2148655544
+size = 92
+
+[[input.manual_funcs]]
+name = "func_8011E214"
+section = ".seg_boot"
+vram = 2148655636
+size = 72
+
+[[input.manual_funcs]]
+name = "func_8011E260"
+section = ".seg_boot"
+vram = 2148655712
+size = 628
+
+[[input.manual_funcs]]
+name = "func_8011E4D4"
+section = ".seg_boot"
+vram = 2148656340
+size = 340
+
+[[input.manual_funcs]]
+name = "func_8011E628"
+section = ".seg_boot"
+vram = 2148656680
+size = 380
+
+[[input.manual_funcs]]
+name = "func_8011E7B0"
+section = ".seg_boot"
+vram = 2148657072
+size = 440
+
+[[input.manual_funcs]]
+name = "func_8011E970"
+section = ".seg_boot"
+vram = 2148657520
+size = 624
+
+[[input.manual_funcs]]
+name = "func_8011EBE0"
+section = ".seg_boot"
+vram = 2148658144
+size = 704
+
+[[input.manual_funcs]]
+name = "func_8011EFA0"
+section = ".seg_boot"
+vram = 2148659104
+size = 148
+
+[[input.manual_funcs]]
+name = "func_8011F034"
+section = ".seg_boot"
+vram = 2148659252
+size = 340
+
+[[input.manual_funcs]]
+name = "func_8011F188"
+section = ".seg_boot"
+vram = 2148659592
+size = 8
+
+[[input.manual_funcs]]
+name = "func_8011F190"
+section = ".seg_boot"
+vram = 2148659600
+size = 204
+
+[[input.manual_funcs]]
+name = "func_8011F260"
+section = ".seg_boot"
+vram = 2148659808
+size = 68
+
+[[input.manual_funcs]]
+name = "func_8011F2A4"
+section = ".seg_boot"
+vram = 2148659876
+size = 32
+
+[[input.manual_funcs]]
+name = "func_8011F2C4"
+section = ".seg_boot"
+vram = 2148659908
+size = 284
+
+[[input.manual_funcs]]
+name = "func_8011F3E8"
+section = ".seg_boot"
+vram = 2148660200
+size = 256
+
+[[input.manual_funcs]]
+name = "func_8011F4E8"
+section = ".seg_boot"
+vram = 2148660456
+size = 300
+
+[[input.manual_funcs]]
+name = "func_8011F614"
+section = ".seg_boot"
+vram = 2148660756
+size = 92
+
+[[input.manual_funcs]]
+name = "func_8011F670"
+section = ".seg_boot"
+vram = 2148660848
+size = 92
+
+[[input.manual_funcs]]
+name = "func_8011F6CC"
+section = ".seg_boot"
+vram = 2148660940
+size = 96
+
+[[input.manual_funcs]]
+name = "func_8011F72C"
+section = ".seg_boot"
+vram = 2148661036
+size = 84
+
+[[input.manual_funcs]]
+name = "func_8011F780"
+section = ".seg_boot"
+vram = 2148661120
+size = 188
+
+[[input.manual_funcs]]
+name = "func_8011F83C"
+section = ".seg_boot"
+vram = 2148661308
+size = 88
+
+[[input.manual_funcs]]
+name = "func_8011F894"
+section = ".seg_boot"
+vram = 2148661396
+size = 68
+
+[[input.manual_funcs]]
+name = "func_8011F8D8"
+section = ".seg_boot"
+vram = 2148661464
+size = 104
+
+[[input.manual_funcs]]
+name = "func_8011F940"
+section = ".seg_boot"
+vram = 2148661568
+size = 76
+
+[[input.manual_funcs]]
+name = "func_8011F990"
+section = ".seg_boot"
+vram = 2148661648
+size = 560
+
+[[input.manual_funcs]]
+name = "func_8011FBC0"
+section = ".seg_boot"
+vram = 2148662208
+size = 324
+
+[[input.manual_funcs]]
+name = "func_8011FD10"
+section = ".seg_boot"
+vram = 2148662544
+size = 336
+
+[[input.manual_funcs]]
+name = "func_8011FE60"
+section = ".seg_boot"
+vram = 2148662880
+size = 380
+
+[[input.manual_funcs]]
+name = "func_8011FFE0"
+section = ".seg_boot"
+vram = 2148663264
+size = 44
+
+[[input.manual_funcs]]
+name = "func_80120018"
+section = ".seg_boot"
+vram = 2148663320
+size = 380
+
+[[input.manual_funcs]]
+name = "func_80120194"
+section = ".seg_boot"
+vram = 2148663700
+size = 464
+
+[[input.manual_funcs]]
+name = "func_80120370"
+section = ".seg_boot"
+vram = 2148664176
+size = 104
+
+[[input.manual_funcs]]
+name = "func_801203E0"
+section = ".seg_boot"
+vram = 2148664288
+size = 440
+
+[[input.manual_funcs]]
+name = "func_801205A0"
+section = ".seg_boot"
+vram = 2148664736
+size = 108
+
+[[input.manual_funcs]]
+name = "func_80120610"
+section = ".seg_boot"
+vram = 2148664848
+size = 112
+
+[[input.manual_funcs]]
+name = "func_801206C0"
+section = ".seg_boot"
+vram = 2148665024
+size = 412
+
+[[input.manual_funcs]]
+name = "func_8012085C"
+section = ".seg_boot"
+vram = 2148665436
+size = 216
+
+[[input.manual_funcs]]
+name = "func_80120934"
+section = ".seg_boot"
+vram = 2148665652
+size = 8
+
+[[input.manual_funcs]]
+name = "func_80120944"
+section = ".seg_boot"
+vram = 2148665668
+size = 164
+
+[[input.manual_funcs]]
+name = "func_801209F0"
+section = ".seg_boot"
+vram = 2148665840
+size = 164
+
+[[input.manual_funcs]]
+name = "func_80120A94"
+section = ".seg_boot"
+vram = 2148666004
+size = 220
+
+[[input.manual_funcs]]
+name = "func_80120B70"
+section = ".seg_boot"
+vram = 2148666224
+size = 676
+
+[[input.manual_funcs]]
+name = "func_80120E20"
+section = ".seg_boot"
+vram = 2148666912
+size = 424
+
+[[input.manual_funcs]]
+name = "func_80120FD0"
+section = ".seg_boot"
+vram = 2148667344
+size = 640
+
+[[input.manual_funcs]]
+name = "func_80121250"
+section = ".seg_boot"
+vram = 2148667984
+size = 516
+
+[[input.manual_funcs]]
+name = "func_80121454"
+section = ".seg_boot"
+vram = 2148668500
+size = 228
+
+[[input.manual_funcs]]
+name = "func_80121540"
+section = ".seg_boot"
+vram = 2148668736
+size = 224
+
+[[input.manual_funcs]]
+name = "func_80121620"
+section = ".seg_boot"
+vram = 2148668960
+size = 880
+
+[[input.manual_funcs]]
+name = "func_80121990"
+section = ".seg_boot"
+vram = 2148669840
+size = 1012
+
+[[input.manual_funcs]]
+name = "func_80121D84"
+section = ".seg_boot"
+vram = 2148670852
+size = 512
+
+[[input.manual_funcs]]
+name = "func_80121F84"
+section = ".seg_boot"
+vram = 2148671364
+size = 160
+
+[[input.manual_funcs]]
+name = "func_80122030"
+section = ".seg_boot"
+vram = 2148671536
+size = 296
+
+[[input.manual_funcs]]
+name = "func_80122160"
+section = ".seg_boot"
+vram = 2148671840
+size = 108
+
+[[input.manual_funcs]]
+name = "func_801221D0"
+section = ".seg_boot"
+vram = 2148671952
+size = 316
+
+[[input.manual_funcs]]
+name = "func_80122310"
+section = ".seg_boot"
+vram = 2148672272
+size = 316
+
+[[input.manual_funcs]]
+name = "func_80122450"
+section = ".seg_boot"
+vram = 2148672592
+size = 312
+
+[[input.manual_funcs]]
+name = "func_80122590"
+section = ".seg_boot"
+vram = 2148672912
+size = 8
+
+[[input.manual_funcs]]
+name = "func_80122610"
+section = ".seg_boot"
+vram = 2148673040
+size = 8
+
+[[input.manual_funcs]]
+name = "func_801226C0"
+section = ".seg_boot"
+vram = 2148673216
+size = 8
+
+[[input.manual_funcs]]
+name = "func_80122740"
+section = ".seg_boot"
+vram = 2148673344
+size = 260
+
+[[input.manual_funcs]]
+name = "func_80122850"
+section = ".seg_boot"
+vram = 2148673616
+size = 104
+
+[[input.manual_funcs]]
+name = "func_801228C0"
+section = ".seg_boot"
+vram = 2148673728
+size = 128
+
+[[input.manual_funcs]]
+name = "func_80122940"
+section = ".seg_boot"
+vram = 2148673856
+size = 80
+
+[[input.manual_funcs]]
+name = "func_80122990"
+section = ".seg_boot"
+vram = 2148673936
+size = 64
+
+[[input.manual_funcs]]
+name = "func_801229D0"
+section = ".seg_boot"
+vram = 2148674000
+size = 32
+
+[[input.manual_funcs]]
+name = "func_801229F0"
+section = ".seg_boot"
+vram = 2148674032
+size = 332
+
+[[input.manual_funcs]]
+name = "func_80122B40"
+section = ".seg_boot"
+vram = 2148674368
+size = 8
+
+[[input.manual_funcs]]
+name = "func_80122B70"
+section = ".seg_boot"
+vram = 2148674416
+size = 284
+
+[[input.manual_funcs]]
+name = "func_80122C8C"
+section = ".seg_boot"
+vram = 2148674700
+size = 352
+
+[[input.manual_funcs]]
+name = "func_80122DEC"
+section = ".seg_boot"
+vram = 2148675052
+size = 64
+
+[[input.manual_funcs]]
+name = "func_80122E30"
+section = ".seg_boot"
+vram = 2148675120
+size = 108
+
+[[input.manual_funcs]]
+name = "func_80122E9C"
+section = ".seg_boot"
+vram = 2148675228
+size = 56
+
+[[input.manual_funcs]]
+name = "func_80122EE0"
+section = ".seg_boot"
+vram = 2148675296
+size = 132
+
+[[input.manual_funcs]]
+name = "func_80122F9C"
+section = ".seg_boot"
+vram = 2148675484
+size = 60
+
+[[input.manual_funcs]]
+name = "func_80122FD8"
+section = ".seg_boot"
+vram = 2148675544
+size = 60
+
+[[input.manual_funcs]]
+name = "func_8012307C"
+section = ".seg_boot"
+vram = 2148675708
+size = 92
+
+[[input.manual_funcs]]
+name = "func_801230D8"
+section = ".seg_boot"
+vram = 2148675800
+size = 48
+
+[[input.manual_funcs]]
+name = "func_80123168"
+section = ".seg_boot"
+vram = 2148675944
+size = 156
+
+[[input.manual_funcs]]
+name = "func_80123240"
+section = ".seg_boot"
+vram = 2148676160
+size = 8
+
+[[input.manual_funcs]]
+name = "func_8012324C"
+section = ".seg_boot"
+vram = 2148676172
+size = 340
+
+[[input.manual_funcs]]
+name = "func_801233A0"
+section = ".seg_boot"
+vram = 2148676512
+size = 84
+
+[[input.manual_funcs]]
+name = "func_80123400"
+section = ".seg_boot"
+vram = 2148676608
+size = 48
+
+[[input.manual_funcs]]
+name = "func_80123430"
+section = ".seg_boot"
+vram = 2148676656
+size = 36
+
+[[input.manual_funcs]]
+name = "func_80123454"
+section = ".seg_boot"
+vram = 2148676692
+size = 8
+
+[[input.manual_funcs]]
+name = "func_8012345C"
+section = ".seg_boot"
+vram = 2148676700
+size = 48
+
+[[input.manual_funcs]]
+name = "func_8012348C"
+section = ".seg_boot"
+vram = 2148676748
+size = 8
+
+[[input.manual_funcs]]
+name = "func_80123498"
+section = ".seg_boot"
+vram = 2148676760
+size = 40
+
+[[input.manual_funcs]]
+name = "func_801234C0"
+section = ".seg_boot"
+vram = 2148676800
+size = 124
+
+[[input.manual_funcs]]
+name = "func_80123540"
+section = ".seg_boot"
+vram = 2148676928
+size = 168
+
+[[input.manual_funcs]]
+name = "func_801235F0"
+section = ".seg_boot"
+vram = 2148677104
+size = 12
+
+[[input.manual_funcs]]
+name = "func_80123608"
+section = ".seg_boot"
+vram = 2148677128
+size = 88
+
+[[input.manual_funcs]]
+name = "func_80123660"
+section = ".seg_boot"
+vram = 2148677216
+size = 56
+
+[[input.manual_funcs]]
+name = "func_80123698"
+section = ".seg_boot"
+vram = 2148677272
+size = 96
+
+[[input.manual_funcs]]
+name = "func_801236F8"
+section = ".seg_boot"
+vram = 2148677368
+size = 24
+
+[[input.manual_funcs]]
+name = "func_80123710"
+section = ".seg_boot"
+vram = 2148677392
+size = 48
+
+[[input.manual_funcs]]
+name = "func_80123748"
+section = ".seg_boot"
+vram = 2148677448
+size = 648
+
+[[input.manual_funcs]]
+name = "func_801239D0"
+section = ".seg_boot"
+vram = 2148678096
+size = 768
+
+[[input.manual_funcs]]
+name = "func_80123CD0"
+section = ".seg_boot"
+vram = 2148678864
+size = 80
+
+[[input.manual_funcs]]
+name = "func_80123D20"
+section = ".seg_boot"
+vram = 2148678944
+size = 232
+
+[[input.manual_funcs]]
+name = "func_80123E08"
+section = ".seg_boot"
+vram = 2148679176
+size = 320
+
+[[input.manual_funcs]]
+name = "func_80123F50"
+section = ".seg_boot"
+vram = 2148679504
+size = 8
+
+[[input.manual_funcs]]
+name = "static_3_80124040"
+section = ".seg_boot"
+vram = 2148679744
+size = 8
+
+[[input.manual_funcs]]
+name = "static_3_801240D0"
+section = ".seg_boot"
+vram = 2148679888
+size = 8
+
+[[input.manual_funcs]]
+name = "static_3_80124170"
+section = ".seg_boot"
+vram = 2148680048
+size = 8
+
+[[input.manual_funcs]]
+name = "static_3_80124200"
+section = ".seg_boot"
+vram = 2148680192
+size = 8
+
+[[input.manual_funcs]]
+name = "static_3_80124280"
+section = ".seg_boot"
+vram = 2148680320
+size = 8
+
+[[input.manual_funcs]]
+name = "static_3_80124330"
+section = ".seg_boot"
+vram = 2148680496
+size = 8
+
+[[input.manual_funcs]]
+name = "static_3_80124340"
+section = ".seg_boot"
+vram = 2148680512
+size = 8
+
+[[input.manual_funcs]]
+name = "static_3_80124420"
+section = ".seg_boot"
+vram = 2148680736
+size = 8
+
+[[input.manual_funcs]]
+name = "static_3_801244E4"
+section = ".seg_boot"
+vram = 2148680932
+size = 8
+
+[[input.manual_funcs]]
+name = "static_3_8012458C"
+section = ".seg_boot"
+vram = 2148681100
+size = 8
+
+[[input.manual_funcs]]
+name = "static_3_80124680"
+section = ".seg_boot"
+vram = 2148681344
+size = 8
+
+[[input.manual_funcs]]
+name = "static_3_80124704"
+section = ".seg_boot"
+vram = 2148681476
+size = 8
+
+[[input.manual_funcs]]
+name = "static_3_80124768"
+section = ".seg_boot"
+vram = 2148681576
+size = 8
+
+[[input.manual_funcs]]
+name = "static_3_801248D4"
+section = ".seg_boot"
+vram = 2148681940
+size = 8
+
+[[input.manual_funcs]]
+name = "static_3_80124940"
+section = ".seg_boot"
+vram = 2148682048
+size = 8
+
+[[input.manual_funcs]]
+name = "static_3_80124950"
+section = ".seg_boot"
+vram = 2148682064
+size = 8
+
+[[input.manual_funcs]]
+name = "static_3_80124960"
+section = ".seg_boot"
+vram = 2148682080
+size = 8
+
+[[input.manual_funcs]]
+name = "static_3_80124970"
+section = ".seg_boot"
+vram = 2148682096
+size = 8
+
+[[input.manual_funcs]]
+name = "static_3_801249C0"
+section = ".seg_boot"
+vram = 2148682176
+size = 8
+
+[[input.manual_funcs]]
+name = "static_3_80125050"
+section = ".seg_boot"
+vram = 2148683856
+size = 8
+
+[[input.manual_funcs]]
+name = "static_3_801250E0"
+section = ".seg_boot"
+vram = 2148684000
+size = 8
+
+[[input.manual_funcs]]
+name = "static_3_80125128"
+section = ".seg_boot"
+vram = 2148684072
+size = 8
+
+[[input.manual_funcs]]
+name = "static_3_80125138"
+section = ".seg_boot"
+vram = 2148684088
+size = 8
+
+[[input.manual_funcs]]
+name = "static_3_80125280"
+section = ".seg_boot"
+vram = 2148684416
+size = 8
+
+[[input.manual_funcs]]
+name = "static_3_801252E0"
+section = ".seg_boot"
+vram = 2148684512
+size = 8
+
+[[input.manual_funcs]]
+name = "static_3_80125380"
+section = ".seg_boot"
+vram = 2148684672
+size = 8
+
+[[input.manual_funcs]]
+name = "static_3_80125420"
+section = ".seg_boot"
+vram = 2148684832
+size = 8
+
+[[input.manual_funcs]]
+name = "static_3_80125440"
+section = ".seg_boot"
+vram = 2148684864
+size = 8
+
+[[input.manual_funcs]]
+name = "static_3_801254A0"
+section = ".seg_boot"
+vram = 2148684960
+size = 8
+
+[[input.manual_funcs]]
+name = "static_3_80125560"
+section = ".seg_boot"
+vram = 2148685152
+size = 8
+
+[[input.manual_funcs]]
+name = "static_3_80125580"
+section = ".seg_boot"
+vram = 2148685184
+size = 8
+
+[[input.manual_funcs]]
+name = "static_3_801258C0"
+section = ".seg_boot"
+vram = 2148686016
+size = 8
+
+[[input.manual_funcs]]
+name = "static_3_8012594C"
+section = ".seg_boot"
+vram = 2148686156
+size = 8
+
+[[input.manual_funcs]]
+name = "static_3_80125AC4"
+section = ".seg_boot"
+vram = 2148686532
+size = 8
+
+[[input.manual_funcs]]
+name = "static_3_80125B38"
+section = ".seg_boot"
+vram = 2148686648
+size = 8
+
+[[input.manual_funcs]]
+name = "static_3_80125CC0"
+section = ".seg_boot"
+vram = 2148687040
+size = 8
+
+[[input.manual_funcs]]
+name = "static_3_80125DF0"
+section = ".seg_boot"
+vram = 2148687344
+size = 8
+
+[[input.manual_funcs]]
+name = "static_3_80125E00"
+section = ".seg_boot"
+vram = 2148687360
+size = 8
+
+[[input.manual_funcs]]
+name = "static_3_80126160"
+section = ".seg_boot"
+vram = 2148688224
+size = 8
+
+[[input.manual_funcs]]
+name = "static_3_801261C0"
+section = ".seg_boot"
+vram = 2148688320
+size = 8
+
+[[input.manual_funcs]]
+name = "static_3_80126204"
+section = ".seg_boot"
+vram = 2148688388
+size = 8
+
+[[input.manual_funcs]]
+name = "static_3_80126230"
+section = ".seg_boot"
+vram = 2148688432
+size = 8
+
+[[input.manual_funcs]]
+name = "static_3_801266A0"
+section = ".seg_boot"
+vram = 2148689568
+size = 8
+
+[[input.manual_funcs]]
+name = "static_3_80126CC8"
+section = ".seg_boot"
+vram = 2148691144
+size = 8
+
+[[input.manual_funcs]]
+name = "static_3_80126ECC"
+section = ".seg_boot"
+vram = 2148691660
+size = 8
+
+[[input.manual_funcs]]
+name = "static_3_80126FE4"
+section = ".seg_boot"
+vram = 2148691940
+size = 8
+
+[[input.manual_funcs]]
+name = "static_3_80127280"
+section = ".seg_boot"
+vram = 2148692608
+size = 8
+
+[[input.manual_funcs]]
+name = "static_3_801272F0"
+section = ".seg_boot"
+vram = 2148692720
+size = 8
+
+[[input.manual_funcs]]
+name = "static_3_80127D60"
+section = ".seg_boot"
+vram = 2148695392
+size = 8
+
+[[input.manual_funcs]]
+name = "static_3_801280F0"
+section = ".seg_boot"
+vram = 2148696304
+size = 8
+
+[[input.manual_funcs]]
+name = "static_3_80128290"
+section = ".seg_boot"
+vram = 2148696720
+size = 8
+
+[[input.manual_funcs]]
+name = "static_3_80128620"
+section = ".seg_boot"
+vram = 2148697632
+size = 8
+
+[[input.manual_funcs]]
+name = "static_3_801288DC"
+section = ".seg_boot"
+vram = 2148698332
+size = 8
+
+[[input.manual_funcs]]
+name = "static_3_80128B00"
+section = ".seg_boot"
+vram = 2148698880
+size = 8
+
+[[input.manual_funcs]]
+name = "static_3_80128E00"
+section = ".seg_boot"
+vram = 2148699648
+size = 8
+
+[[input.manual_funcs]]
+name = "static_3_80128F50"
+section = ".seg_boot"
+vram = 2148699984
+size = 8
+
+[[input.manual_funcs]]
+name = "static_3_80128F80"
+section = ".seg_boot"
+vram = 2148700032
+size = 8
+
+[[input.manual_funcs]]
+name = "static_3_80128F90"
+section = ".seg_boot"
+vram = 2148700048
+size = 8
+
+[[input.manual_funcs]]
+name = "static_3_80128FA0"
+section = ".seg_boot"
+vram = 2148700064
+size = 8
+
+[[input.manual_funcs]]
+name = "static_3_801292B0"
+section = ".seg_boot"
+vram = 2148700848
+size = 8
+
+[[input.manual_funcs]]
+name = "static_3_801292F0"
+section = ".seg_boot"
+vram = 2148700912
+size = 8
+
+[[input.manual_funcs]]
+name = "static_3_80129380"
+section = ".seg_boot"
+vram = 2148701056
+size = 8
+
+[[input.manual_funcs]]
+name = "static_3_801293B0"
+section = ".seg_boot"
+vram = 2148701104
+size = 8
+
+[[input.manual_funcs]]
+name = "static_3_8012A540"
+section = ".seg_boot"
+vram = 2148705600
+size = 8
+
+[[input.manual_funcs]]
+name = "static_3_8012A56C"
+section = ".seg_boot"
+vram = 2148705644
+size = 8
+
+[[input.manual_funcs]]
+name = "static_3_8012A594"
+section = ".seg_boot"
+vram = 2148705684
+size = 8
+
+[[input.manual_funcs]]
+name = "static_3_8012A5E0"
+section = ".seg_boot"
+vram = 2148705760
+size = 8
+
+[[input.manual_funcs]]
+name = "static_3_8012A5F0"
+section = ".seg_boot"
+vram = 2148705776
+size = 8
+
+[[input.manual_funcs]]
+name = "static_3_8012A6B0"
+section = ".seg_boot"
+vram = 2148705968
+size = 8
+
+[[input.manual_funcs]]
+name = "static_3_8012A6E0"
+section = ".seg_boot"
+vram = 2148706016
+size = 8
+
+[[input.manual_funcs]]
+name = "static_3_8012A724"
+section = ".seg_boot"
+vram = 2148706084
+size = 8
+
+[[input.manual_funcs]]
+name = "static_3_8012A778"
+section = ".seg_boot"
+vram = 2148706168
+size = 8
+
+[[input.manual_funcs]]
+name = "static_3_8012A7CC"
+section = ".seg_boot"
+vram = 2148706252
+size = 8
+
+[[input.manual_funcs]]
+name = "static_3_8012A854"
+section = ".seg_boot"
+vram = 2148706388
+size = 8
+
+[[input.manual_funcs]]
+name = "static_3_8012A8FC"
+section = ".seg_boot"
+vram = 2148706556
+size = 8
+
+[[input.manual_funcs]]
+name = "static_3_8012AE60"
+section = ".seg_boot"
+vram = 2148707936
+size = 8
+
+[[input.manual_funcs]]
+name = "static_3_8012AF00"
+section = ".seg_boot"
+vram = 2148708096
+size = 8
+
+[[input.manual_funcs]]
+name = "static_3_8012B050"
+section = ".seg_boot"
+vram = 2148708432
+size = 8
+
+[[input.manual_funcs]]
+name = "static_3_8012BBA0"
+section = ".seg_boot"
+vram = 2148711328
+size = 8
+
+[[input.manual_funcs]]
+name = "static_3_8012BFB4"
+section = ".seg_boot"
+vram = 2148712372
+size = 8
+
+[[input.manual_funcs]]
+name = "static_3_8012CB00"
+section = ".seg_boot"
+vram = 2148715264
+size = 8
+
+[[input.manual_funcs]]
+name = "static_3_8012CC10"
+section = ".seg_boot"
+vram = 2148715536
+size = 8
+
+[[input.manual_funcs]]
+name = "static_3_8012CCD0"
+section = ".seg_boot"
+vram = 2148715728
+size = 8
+
+[[input.manual_funcs]]
+name = "static_3_8012CD30"
+section = ".seg_boot"
+vram = 2148715824
+size = 8
+
+[[input.manual_funcs]]
+name = "static_3_8012D420"
+section = ".seg_boot"
+vram = 2148717600
+size = 8
+
+[[input.manual_funcs]]
+name = "static_3_8012D4D0"
+section = ".seg_boot"
+vram = 2148717776
+size = 8
+
+[[input.manual_funcs]]
+name = "static_3_8012D5A0"
+section = ".seg_boot"
+vram = 2148717984
+size = 8
+
+[[input.manual_funcs]]
+name = "static_3_8012D8A0"
+section = ".seg_boot"
+vram = 2148718752
+size = 8

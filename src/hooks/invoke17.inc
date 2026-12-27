@@ -1,0 +1,10 @@
+    const uint32_t sp=(uint32_t)ctx->r29, mgr=(uint32_t)ctx->r4, voice=(uint32_t)ctx->r5, wave=(uint32_t)ctx->r6;
+    if(mgr!=0x80149364u || voice<0x803bec00u || voice>0x803fe6a0u-28u || wave<0x803bec00u || wave>0x803fe6a0u-16u)stage87v4_fail(GUEST_ENTRY,voice);
+    const uint32_t physical=(uint32_t)MEM_W(8,voice), free_before=(uint32_t)MEM_W(0x2c,mgr);
+    const unsigned call=++stage87v4_calls;
+    std::printf("[AudioStage87V4 StartEnter] n=%u manager=%08x voice=%08x physical=%08x wave=%08x pitch_bits=%08x free=%08x\n",call,mgr,voice,physical,wave,(uint32_t)ctx->r7,free_before);std::fflush(stdout);
+    if(physical && (physical<0x803bec00u || physical>0x803fe6a0u-0xdcu))stage87v4_fail(GUEST_ENTRY,physical);
+    stage87v4_exec(rdram,ctx,GUEST_ENTRY);
+    if((uint32_t)ctx->r29!=sp)stage87v4_fail(GUEST_ENTRY,sp);
+    const uint32_t free_after=(uint32_t)MEM_W(0x2c,mgr);
+    std::printf("[AudioStage87V4 StartReturn] n=%u physical=%08x free=%08x->%08x stack=PASS\n",call,(uint32_t)MEM_W(8,voice),free_before,free_after);std::fflush(stdout);
