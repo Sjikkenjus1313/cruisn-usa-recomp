@@ -1078,8 +1078,8 @@ static void emit_gpu_tri(const RspVtx& v0, const RspVtx& v1, const RspVtx& v2, i
     cmd.mvp_idx = use_3d_mvp ? v0.mvp_idx : -1;
 
     bool is_persp = false;
-    if (use_3d_mvp && v0.mvp_idx >= 0 && v0.mvp_idx < (int32_t)glr::g_bridge.working.mvps.size()) {
-        is_persp = glr::g_bridge.working.mvps[(size_t)v0.mvp_idx].is_perspective;
+    if (use_3d_mvp && v0.mvp_idx >= 0 && v0.mvp_idx < (int32_t)glr::g_bridge.working->mvps.size()) {
+        is_persp = glr::g_bridge.working->mvps[(size_t)v0.mvp_idx].is_perspective;
     } else {
         is_persp = g_is_perspective_proj || (std::max({v0.w, v1.w, v2.w}) > 1.5f);
     }
@@ -1133,11 +1133,13 @@ static void emit_gpu_tri(const RspVtx& v0, const RspVtx& v1, const RspVtx& v2, i
     cmd.fog_enabled = (fog_enabled && g_fog_params_set) ? 1 : 0;
     cmd.z_cmp = z_cmp ? 1 : 0;
     cmd.z_upd = z_upd ? 1 : 0;
+    cmd.zmode = (uint8_t)zmode;
     cmd.cull_mode = cull_back ? 1 : (cull_front ? 2 : 0);
     cmd.alpha_cutout = alpha_cutout ? 1 : 0;
     cmd.alpha_cvg_sel = alpha_cvg_sel ? 1 : 0;
     cmd.cvg_x_alpha = cvg_x_alpha ? 1 : 0;
-    cmd.is_xlu_blend = is_xlu_blend ? 1 : 0;
+    // True N64 translucency is zmode == 2 (ZMODE_XLU), NOT bits 18..19 == 0 (which is normal opaque mode!)
+    cmd.is_xlu_blend = (zmode == 2u) ? 1 : 0;
 
     auto mk_v = [&](const RspVtx& v) -> glr::GlVertex {
         glr::GlVertex gv{};
@@ -1154,7 +1156,7 @@ static void emit_gpu_tri(const RspVtx& v0, const RspVtx& v1, const RspVtx& v2, i
         gv.a = v.a / 255.0f;
         return gv;
     };
-    glr::g_bridge.working.push_tri(cmd, mk_v(v0), mk_v(v1), mk_v(v2));
+    glr::g_bridge.working->push_tri(cmd, mk_v(v0), mk_v(v1), mk_v(v2));
 }
 
 static void rasterize_screen_tri(const RspVtx& v0, const RspVtx& v1, const RspVtx& v2, int tile_idx) {
@@ -1480,7 +1482,7 @@ static void draw_texrect(int ulx_fp, int uly_fp, int lrx_fp, int lry_fp, int til
     glr::GlVertex q1{x1, y0, 0.0f, 1.0f, u10, v10, 1, 1, 1, 1};
     glr::GlVertex q2{x1, y1, 0.0f, 1.0f, u11, v11, 1, 1, 1, 1};
     glr::GlVertex q3{x0, y1, 0.0f, 1.0f, u01, v01, 1, 1, 1, 1};
-    glr::g_bridge.working.push_quad(cmd, q0, q1, q2, q3);
+    glr::g_bridge.working->push_quad(cmd, q0, q1, q2, q3);
 }
 
 static void execute_fast3d_dl(uint8_t* rdram, uint32_t dl_vram, int depth) {
@@ -1790,14 +1792,14 @@ static void execute_fast3d_dl(uint8_t* rdram, uint32_t dl_vram, int depth) {
 
             glr::MvpEntry me{};
             std::memcpy(me.mvp, g_mvp_mtx, sizeof(me.mvp));
-            me.base_key = (uint64_t(pc - 8) << 32) | uint64_t(addr);
+            // Use slot-invariant vertex buffer address (+ count) so triple-buffered DLs match across frames!
+            me.base_key = (uint64_t(addr) << 8) | uint64_t(n & 0xFF);
             me.is_perspective = g_is_perspective_proj;
             me.vp_tx = g_vp_trans[0]; me.vp_ty = g_vp_trans[1];
             me.vp_sx = g_vp_scale[0]; me.vp_sy = g_vp_scale[1];
-            me.vp_tz = g_vp_trans[2]; me.vp_sz = g_vp_scale[2];
             me.fog_mul = (float)g_fog_mul; me.fog_off = (float)g_fog_off;
             me.fog_vtx = ((g_geometry_mode & 0x00010000u) != 0 && g_fog_params_set);
-            int32_t cur_mvp_idx = glr::g_bridge.working.push_mvp(me);
+            int32_t cur_mvp_idx = glr::g_bridge.working->push_mvp(me);
 
             for (int i = 0; i < n && (v0_idx + i) < 32; ++i) {
                 uint32_t va = addr + i * 16;
@@ -2190,7 +2192,7 @@ static void execute_fast3d_dl(uint8_t* rdram, uint32_t dl_vram, int depth) {
                     cmd.sc_lrx = g_scissor_lrx; cmd.sc_lry = g_scissor_lry;
                     cmd.is_fillrect = 1;
                     float x0 = (float)ulx, y0 = (float)uly, x1 = (float)(lrx + 1), y1 = (float)(lry + 1);
-                    glr::g_bridge.working.push_quad(
+                    glr::g_bridge.working->push_quad(
                         cmd,
                         glr::GlVertex{x0, y0, 0.0f, 1.0f, 0, 0, fr, fg, fb, 1.0f},
                         glr::GlVertex{x1, y0, 0.0f, 1.0f, 0, 0, fr, fg, fb, 1.0f},
@@ -2751,7 +2753,8 @@ extern "C" void hle_submit_frame(uint8_t* rdram, recomp_context* ctx) {
         auto now_p = Y3Clock::now();
         if (now_p >= s_pace_deadline) break;
         auto rem_us = std::chrono::duration_cast<std::chrono::microseconds>(s_pace_deadline - now_p).count();
-        if (rem_us > 2000) SDL_Delay(1);
+        if (rem_us > 2500) SDL_Delay(1);
+        else std::this_thread::yield();
     }
     if (y4_active) {
         ++y4_paced;
@@ -2937,10 +2940,11 @@ int main(int argc, char** argv) {
     uint32_t frame_count = 0;
     Stage96FPS stage96_fps;
     bool prev_menu_active = false;
-    glr::SceneFrame active_frame;
+    std::shared_ptr<const glr::SceneFrame> active_frame;
     uint64_t active_serial = 0;
-    auto active_arrival = std::chrono::steady_clock::now();
-    double active_period = 1.0 / 30.0;
+    int interp_substep = 0;
+    auto last_swap_time = std::chrono::steady_clock::now();
+    double smooth_vsync_s = 1.0 / 60.0;
 
     while (g_running) {
         while (SDL_PollEvent(&event)) {
@@ -3049,6 +3053,9 @@ int main(int argc, char** argv) {
             if(++pad_ticks%60==0)std::printf("[Stage99V Pad] samples=%u race=%d raw_lx=%d lt=%d rt=%d mapped=%04x x=%d y=%d\n",pad_ticks,(int)race,xpad.lx,xpad.lt,xpad.rt,(unsigned)g.buttons,(int)g.x,(int)g.y);
         }
         g_current_buttons = buttons; g_analog_x = stick_x; g_analog_y = stick_y;
+        if ((buttons & CONT_START) && g_active_overlay_seg == 2) {
+            glr::g_bridge.pause_snap_wanted.store(true, std::memory_order_relaxed);
+        }
 
 
         if (frame_count++ % 60 == 0) {
@@ -3084,11 +3091,10 @@ int main(int argc, char** argv) {
         bool got_new_scene = false;
         {
             std::lock_guard<std::mutex> lk(glr::g_bridge.mtx);
-            if (glr::g_bridge.serial != active_serial) {
-                active_frame = glr::g_bridge.published;
+            if (glr::g_bridge.serial != active_serial && glr::g_bridge.published) {
+                active_frame = glr::g_bridge.published;  // O(1) zero-copy pointer swap!
                 active_serial = glr::g_bridge.serial;
-                active_arrival = glr::g_bridge.last_commit_time;
-                active_period = glr::g_bridge.smoothed_period_s;
+                interp_substep = 0;
                 got_new_scene = true;
             }
         }
@@ -3098,14 +3104,21 @@ int main(int argc, char** argv) {
         if (win_w < 1) win_w = 640;
         if (win_h < 1) win_h = 480;
 
+        // Smooth evenly-spaced substep interpolation (eliminates 30Hz/60Hz phase-beat judder!)
+        // On 60Hz: steps=2 -> exact 0.50, 1.00, 0.50, 1.00! On 120Hz: 0.25, 0.50, 0.75, 1.00!
+        int steps_per_game_frame = std::clamp(static_cast<int>(std::lround((1.0 / 30.0) / std::max(0.004, smooth_vsync_s))), 2, 6);
         float interp_t = 1.0f;
-        if (qol::g_settings.fps_mode == qol::FPS_SMOOTH_60 && !menu_active && active_frame.is_racing && !active_frame.is_legacy) {
-            double elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now() - active_arrival).count();
-            interp_t = std::clamp(static_cast<float>(elapsed / std::max(0.015, active_period)), 0.0f, 1.0f);
+        if (active_frame && qol::g_settings.fps_mode == qol::FPS_SMOOTH_60 && !menu_active &&
+            active_frame->is_racing && !active_frame->is_legacy && active_frame->interp_ready) {
+            ++interp_substep;
+            interp_t = std::clamp(static_cast<float>(interp_substep) / static_cast<float>(steps_per_game_frame), 0.0f, 1.0f);
         }
 
+        bool take_pause_snap = glr::g_bridge.pause_snap_wanted.exchange(false, std::memory_order_relaxed);
         int fb_w = 0, fb_h = 0;
-        gl_renderer.render_frame(active_frame, interp_t, win_w, win_h, qol::g_settings, got_new_scene, fb_w, fb_h);
+        if (active_frame) {
+            gl_renderer.render_frame(*active_frame, interp_t, win_w, win_h, qol::g_settings, take_pause_snap, fb_w, fb_h);
+        }
 
         gl_renderer.begin_ui();
         auto fill_cb = [&](int x, int y, int w, int h, uint8_t r, uint8_t g, uint8_t b, uint8_t a) {
@@ -3131,6 +3144,19 @@ int main(int argc, char** argv) {
 
         SDL_GL_SwapWindow(window);
         stage96_fps.presented(stage96_serial, got_new_scene);
+
+        auto now_swap = std::chrono::steady_clock::now();
+        double swap_dt = std::chrono::duration<double>(now_swap - last_swap_time).count();
+        // If GPU driver forced VSync OFF (swap_dt < 4ms), pace smoothly to 60Hz so GPU isn't spinning!
+        if (swap_dt < 0.004) {
+            SDL_Delay(14);
+            now_swap = std::chrono::steady_clock::now();
+            swap_dt = std::chrono::duration<double>(now_swap - last_swap_time).count();
+        }
+        if (swap_dt > 0.004 && swap_dt < 0.050) {
+            smooth_vsync_s = smooth_vsync_s * 0.9 + swap_dt * 0.1;
+        }
+        last_swap_time = now_swap;
 
         if (!menu_active && qol::g_settings.fps_mode == qol::FPS_ORIGINAL_30 && racing17.load()) {
             std::unique_lock<std::mutex> lk17(z7c2_frame_mutex);
