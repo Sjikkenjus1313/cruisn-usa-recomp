@@ -237,6 +237,10 @@ static bool stage94_send(const int16_t* audio){
     stage94_pending+=3328;return true;
 }
 extern "C" void stage99z4_audio_close(){z4::output().close();}
+extern "C" void stage99z4_audio_set_paused(bool paused){
+    z4::output().set_paused(paused);
+    if(!paused) stage94_clock=std::chrono::steady_clock::now();
+}
 
 extern bool stage84_active, stage85_rendering;
 extern "C" void stage85_begin_task();

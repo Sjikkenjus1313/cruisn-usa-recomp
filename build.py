@@ -494,6 +494,7 @@ def compile_and_link(gen_dir: P, out_dir: P, jobs: int, main_only: bool = False)
         *[str(o) for o in objects],
         *(["-Wl,--gc-sections"] if is_win else []),
         *sdl_libs,
+        *(["-lopengl32"] if is_win else ["-lGL"]),
     ]
     print(f"[4/4] Linking {exe_path} ({len(objects)} objects)...", flush=True)
     lproc = subprocess.run(link_cmd, env=env, capture_output=True, text=True, timeout=300)

@@ -16,11 +16,19 @@
 namespace hd {
 
 struct CachedTex {
+    uint64_t hash = 0;
     int w = 0;
     int h = 0;
     int scale = 1;       // 1 = native, 2 = 2x Arcade HD procedural, N = external HD pack
     bool external = false;
-    std::vector<uint32_t> pixels;  // RGBA8888 (R in bits 0..7, G 8..15, B 16..23, A 24..31 -> SDL_PIXELFORMAT_ABGR8888)
+    std::vector<uint32_t> pixels;  // RGBA8888 (R in bits 0..7, G 8..15, B 16..23, A 24..31)
+};
+
+struct PendingTexUpload {
+    uint64_t hash = 0;
+    int w = 0;
+    int h = 0;
+    std::vector<uint32_t> pixels;
 };
 
 inline constexpr uint32_t pack_rgba(int r, int g, int b, int a) {
@@ -30,124 +38,15 @@ inline constexpr uint32_t pack_rgba(int r, int g, int b, int a) {
          | (static_cast<uint32_t>(a & 0xFF) << 24);
 }
 
-struct FrameState {
-    int w = 854;
-    int h = 480;
-    int scale = 2;
-    int aspect_mode = qol::ASPECT_16_9;
-    float x_offset = 0.0f;       // Centered 4:3 origin in HD pixels (for 2D UI)
-    float scale_f = 2.0f;
-    float wide_x_scale = 0.75f;  // Horizontal FOV correction for 3D perspective in 16:9
-    bool drew_this_frame = false;
-
-    std::vector<uint32_t> color;
-    std::vector<float> zbuf;
-
-    // Double-buffered completed frame shared with SDL presentation thread
-    std::mutex present_mtx;
-    int present_w = 854;
-    int present_h = 480;
-    std::vector<uint32_t> present_color;
-    bool present_ready = false;
-
-    void configure(const qol::Settings& s) {
-        const int nw = s.internal_width();
-        const int nh = s.internal_height();
-        scale = std::clamp(s.res_scale, 1, 4);
-        aspect_mode = s.aspect_mode;
-        scale_f = static_cast<float>(scale);
-        x_offset = static_cast<float>(nw - 320 * scale) * 0.5f;
-        wide_x_scale = (aspect_mode == qol::ASPECT_16_9) ? (320.0f * scale_f / static_cast<float>(nw)) : 1.0f;
-        if (w != nw || h != nh || static_cast<int>(color.size()) != nw * nh) {
-            w = nw;
-            h = nh;
-            color.assign(static_cast<size_t>(w) * h, pack_rgba(0, 0, 0, 255));
-            zbuf.assign(static_cast<size_t>(w) * h, 1e9f);
-        }
-    }
-
-    void begin_dl(const qol::Settings& s) {
-        configure(s);
-        std::fill(zbuf.begin(), zbuf.end(), 1e9f);
-        drew_this_frame = true;
-    }
-
-    void commit_from_hd() {
-        {
-            std::lock_guard<std::mutex> lk(present_mtx);
-            if (present_w != w || present_h != h || present_color.size() != color.size()) {
-                present_w = w;
-                present_h = h;
-                present_color.resize(color.size());
-            }
-            std::memcpy(present_color.data(), color.data(), color.size() * sizeof(uint32_t));
-            present_ready = true;
-        }
-        // Clear working color buffer so 16:9 side margins never linger when transitioning to 4:3 menus.
-        std::fill(color.begin(), color.end(), pack_rgba(0, 0, 0, 255));
-    }
-
-    // Keep the guest 320x240 RGBA5551 framebuffer in RDRAM populated so in-game pause snapshots work.
-    void downsample_to_rdram(uint8_t* rdram, uint32_t cimg_phys) const {
-        if (!rdram || cimg_phys < 0x00100000u || cimg_phys + 320u * 240u * 2u > 0x00800000u) return;
-        const int ox = static_cast<int>(x_offset);
-        const int s = std::max(1, scale);
-        const int half = s / 2;
-        for (int y = 0; y < 240; ++y) {
-            int sy = std::clamp(y * s + half, 0, h - 1);
-            const uint32_t* src_row = &color[static_cast<size_t>(sy) * w];
-            for (int x = 0; x < 320; ++x) {
-                int sx = std::clamp(ox + x * s + half, 0, w - 1);
-                uint32_t c = src_row[sx];
-                uint16_t r5 = static_cast<uint16_t>((c & 0xFFu) >> 3);
-                uint16_t g5 = static_cast<uint16_t>(((c >> 8) & 0xFFu) >> 3);
-                uint16_t b5 = static_cast<uint16_t>(((c >> 16) & 0xFFu) >> 3);
-                uint16_t px5551 = static_cast<uint16_t>((r5 << 11) | (g5 << 6) | (b5 << 1) | 1u);
-                uint32_t off = (cimg_phys + static_cast<uint32_t>((y * 320 + x) * 2)) ^ 2u;
-                *reinterpret_cast<uint16_t*>(&rdram[off]) = px5551;
-            }
-        }
-    }
-
-    void commit_from_legacy_fb(const uint16_t* fb320, const qol::Settings& s) {
-        configure(s);
-        std::fill(color.begin(), color.end(), pack_rgba(0, 0, 0, 255));
-        const int ox = static_cast<int>(x_offset);
-        for (int y = 0; y < 240; ++y) {
-            for (int x = 0; x < 320; ++x) {
-                uint16_t px = fb320[y * 320 + x];
-                int r = ((px >> 11) & 0x1F) * 255 / 31;
-                int g = ((px >> 6) & 0x1F) * 255 / 31;
-                int b = ((px >> 1) & 0x1F) * 255 / 31;
-                uint32_t rgba = pack_rgba(r, g, b, 255);
-                for (int sy = 0; sy < scale; ++sy) {
-                    int dy = y * scale + sy;
-                    if (dy < 0 || dy >= h) continue;
-                    uint32_t* row = &color[static_cast<size_t>(dy) * w];
-                    for (int sx = 0; sx < scale; ++sx) {
-                        int dx = ox + x * scale + sx;
-                        if (dx >= 0 && dx < w) row[dx] = rgba;
-                    }
-                }
-            }
-        }
-        commit_from_hd();
-    }
-};
-
-inline FrameState g_hd{};
-
 // Fast Arcade Color Grading: vibrant Midway arcade CRT saturation & crisp contrast curve.
 inline void apply_arcade_grade(int& r, int& g, int& b, int color_mode) {
     if (color_mode == qol::COLOR_ORIGINAL_N64) return;
-    // Slight contrast lift + saturation boost (pure integer math for speed!)
     const int luma = (77 * r + 150 * g + 29 * b) >> 8;
-    const int sat_num = (color_mode == qol::COLOR_ARCADE_VIVID) ? 316 : 284;  // ~1.23x vs ~1.11x
+    const int sat_num = (color_mode == qol::COLOR_ARCADE_VIVID) ? 316 : 284;
     r = luma + (((r - luma) * sat_num) >> 8);
     g = luma + (((g - luma) * sat_num) >> 8);
     b = luma + (((b - luma) * sat_num) >> 8);
     if (color_mode == qol::COLOR_ARCADE_VIVID) {
-        // Gentle punchy contrast + bright specular lift
         r = ((r - 120) * 276 >> 8) + 125;
         g = ((g - 120) * 276 >> 8) + 125;
         b = ((b - 120) * 276 >> 8) + 125;
@@ -210,7 +109,7 @@ inline void save_bmp_rgba(const std::string& path, int w, int h, const std::vect
     hdr[10] = 54;
     hdr[14] = 40;
     hdr[18] = w & 0xFF; hdr[19] = (w >> 8) & 0xFF; hdr[20] = (w >> 16) & 0xFF; hdr[21] = (w >> 24) & 0xFF;
-    int32_t neg_h = -h;  // top-down 32-bit BGRA
+    int32_t neg_h = -h;
     hdr[22] = neg_h & 0xFF; hdr[23] = (neg_h >> 8) & 0xFF; hdr[24] = (neg_h >> 16) & 0xFF; hdr[25] = (neg_h >> 24) & 0xFF;
     hdr[26] = 1;
     hdr[28] = 32;
@@ -221,10 +120,10 @@ inline void save_bmp_rgba(const std::string& path, int w, int h, const std::vect
     for (int y = 0; y < h; ++y) {
         for (int x = 0; x < w; ++x) {
             uint32_t c = px[static_cast<size_t>(y) * w + x];
-            row[x * 4 + 0] = (c >> 16) & 0xFF;  // B
-            row[x * 4 + 1] = (c >> 8) & 0xFF;   // G
-            row[x * 4 + 2] = c & 0xFF;          // R
-            row[x * 4 + 3] = (c >> 24) & 0xFF;  // A
+            row[x * 4 + 0] = (c >> 16) & 0xFF;
+            row[x * 4 + 1] = (c >> 8) & 0xFF;
+            row[x * 4 + 2] = c & 0xFF;
+            row[x * 4 + 3] = (c >> 24) & 0xFF;
         }
         f.write(reinterpret_cast<const char*>(row.data()), static_cast<std::streamsize>(row.size()));
     }
@@ -258,7 +157,6 @@ inline void upscale_arcade_hd_2x(const std::vector<uint32_t>& src, int w, int h,
         return pack_rgba(r, g, b, a);
     };
 
-    // Pass 1: Edge-preserving Scale2x/EPX smooth-blended reconstruction
     for (int y = 0; y < h; ++y) {
         for (int x = 0; x < w; ++x) {
             uint32_t P = at(x, y);
@@ -274,7 +172,6 @@ inline void upscale_arcade_hd_2x(const std::vector<uint32_t>& src, int w, int h,
                 if (color_close(D, C)) q2 = blend(P, C, 1, 2);
                 if (color_close(B, D)) q3 = blend(P, B, 1, 2);
             } else {
-                // Soften sub-pixel gradients on roads & skies
                 q0 = blend(P, blend(A, C, 1, 1), 3, 1);
                 q1 = blend(P, blend(A, B, 1, 1), 3, 1);
                 q2 = blend(P, blend(D, C, 1, 1), 3, 1);
@@ -287,8 +184,7 @@ inline void upscale_arcade_hd_2x(const std::vector<uint32_t>& src, int w, int h,
         }
     }
 
-    // Pass 2: Subtle Arcade unsharp-mask detail enhancement (crisp lettering, road grain, car decals)
-    const int strength = (detail_mode == qol::DETAIL_ARCADE_HD) ? 72 : 44;  // /256
+    const int strength = (detail_mode == qol::DETAIL_ARCADE_HD) ? 72 : 44;
     std::vector<uint32_t> sharp(dst.size());
     for (int y = 0; y < dh; ++y) {
         int ym = std::max(0, y - 1);
@@ -317,23 +213,37 @@ inline void upscale_arcade_hd_2x(const std::vector<uint32_t>& src, int w, int h,
 struct TexCache {
     std::unordered_map<uint64_t, CachedTex> map;
     std::unordered_set<uint64_t> dumped;
-    uint32_t cached_gen = 0;
+    int cached_detail = -1;
+    bool cached_hd_packs = true;
+
+    std::mutex upload_mtx;
+    bool gpu_reset_requested = false;
+    std::vector<PendingTexUpload> pending_uploads;
 
     static inline uint64_t fnv_mix(uint64_t h, uint64_t v) {
         return (h ^ v) * 1099511628211ull;
+    }
+
+    void drain_uploads(bool& reset_gpu, std::vector<PendingTexUpload>& out) {
+        std::lock_guard<std::mutex> lk(upload_mtx);
+        reset_gpu = gpu_reset_requested;
+        gpu_reset_requested = false;
+        out.swap(pending_uploads);
     }
 
     template <typename TileT, typename SampleFn>
     const CachedTex& fetch(const TileT& tile, int w, int h,
                            const uint8_t* tmem, const uint16_t* tlut, bool tlut_loaded,
                            const qol::Settings& s, SampleFn&& sample_native) {
-        const uint32_t gen = qol::g_settings_gen.load(std::memory_order_relaxed);
-        if (gen != cached_gen || map.size() > 768) {
+        if (cached_detail != s.tex_detail || cached_hd_packs != s.hd_textures || map.size() > 1024) {
             map.clear();
-            cached_gen = gen;
+            cached_detail = s.tex_detail;
+            cached_hd_packs = s.hd_textures;
+            std::lock_guard<std::mutex> lk(upload_mtx);
+            gpu_reset_requested = true;
+            pending_uploads.clear();
         }
 
-        // Hash tile format + active TMEM slice + TLUT (if paletted)
         uint32_t base_bytes = (tile.tmem * 8u) & 0xFFFu;
         uint32_t row_bytes = tile.line * 8u;
         if (row_bytes == 0) {
@@ -360,13 +270,13 @@ struct TexCache {
                 key = fnv_mix(key, pair);
             }
         }
+        if (key == 0) key = 1;
 
         auto it = map.find(key);
         if (it != map.end()) {
             return it->second;
         }
 
-        // Decode native N64 texels once
         std::vector<uint32_t> native(static_cast<size_t>(w) * h);
         for (int v = 0; v < h; ++v) {
             for (int u = 0; u < w; ++u) {
@@ -376,7 +286,6 @@ struct TexCache {
             }
         }
 
-        // Optional dump for HD texture pack creators
         if (s.dump_textures && dumped.insert(key).second) {
             std::error_code ec;
             std::filesystem::create_directories("textures_dump", ec);
@@ -387,6 +296,7 @@ struct TexCache {
         }
 
         CachedTex entry;
+        entry.hash = key;
         bool loaded_ext = false;
         if (s.hd_textures) {
             char name[96];
@@ -411,77 +321,16 @@ struct TexCache {
             }
         }
 
+        {
+            std::lock_guard<std::mutex> lk(upload_mtx);
+            pending_uploads.push_back(PendingTexUpload{key, entry.w, entry.h, entry.pixels});
+        }
+
         auto [ins_it, _] = map.emplace(key, std::move(entry));
         return ins_it->second;
     }
 };
 
 inline TexCache g_tex_cache{};
-
-inline int wrap_coord_hd(int c, int size, uint8_t cm, uint8_t mask, int scale) {
-    if (size <= 0) return 0;
-    if (cm & 2) {  // G_TX_CLAMP
-        return std::clamp(c, 0, size - 1);
-    }
-    int m = (mask > 0) ? ((1 << mask) * scale) : size;
-    if (m <= 0) m = size;
-    int period = (cm & 1) ? (m * 2) : m;
-    int wrapped;
-    if ((period & (period - 1)) == 0) {
-        wrapped = static_cast<int>(static_cast<unsigned>(c) & static_cast<unsigned>(period - 1));
-    } else {
-        wrapped = c % period;
-        if (wrapped < 0) wrapped += period;
-    }
-    if ((cm & 1) && wrapped >= m) {
-        wrapped = period - 1 - wrapped;
-    }
-    return wrapped < size ? wrapped : (size - 1);
-}
-
-inline void sample_cached_tex(const CachedTex& tex, float u_nat, float v_nat,
-                              uint8_t cms, uint8_t cmt, uint8_t masks, uint8_t maskt,
-                              bool bilinear,
-                              uint8_t& r, uint8_t& g, uint8_t& b, uint8_t& a) {
-    const float sf = static_cast<float>(tex.scale);
-    const float uf = u_nat * sf;
-    const float vf = v_nat * sf;
-
-    if (!bilinear) {
-        int ui = wrap_coord_hd(static_cast<int>(std::floor(uf)), tex.w, cms, masks, tex.scale);
-        int vi = wrap_coord_hd(static_cast<int>(std::floor(vf)), tex.h, cmt, maskt, tex.scale);
-        uint32_t c = tex.pixels[static_cast<size_t>(vi) * tex.w + ui];
-        r = c & 0xFF; g = (c >> 8) & 0xFF; b = (c >> 16) & 0xFF; a = (c >> 24) & 0xFF;
-        return;
-    }
-
-    // Center-aligned 4-tap bilinear filtering
-    float u0f = std::floor(uf - 0.5f);
-    float v0f = std::floor(vf - 0.5f);
-    int fu = std::clamp(static_cast<int>((uf - 0.5f - u0f) * 256.0f), 0, 256);
-    int fv = std::clamp(static_cast<int>((vf - 0.5f - v0f) * 256.0f), 0, 256);
-    int iu = 256 - fu;
-    int iv = 256 - fv;
-
-    int u0 = wrap_coord_hd(static_cast<int>(u0f), tex.w, cms, masks, tex.scale);
-    int u1 = wrap_coord_hd(static_cast<int>(u0f) + 1, tex.w, cms, masks, tex.scale);
-    int v0 = wrap_coord_hd(static_cast<int>(v0f), tex.h, cmt, maskt, tex.scale);
-    int v1 = wrap_coord_hd(static_cast<int>(v0f) + 1, tex.h, cmt, maskt, tex.scale);
-
-    uint32_t c00 = tex.pixels[static_cast<size_t>(v0) * tex.w + u0];
-    uint32_t c10 = tex.pixels[static_cast<size_t>(v0) * tex.w + u1];
-    uint32_t c01 = tex.pixels[static_cast<size_t>(v1) * tex.w + u0];
-    uint32_t c11 = tex.pixels[static_cast<size_t>(v1) * tex.w + u1];
-
-    int w00 = iu * iv;
-    int w10 = fu * iv;
-    int w01 = iu * fv;
-    int w11 = fu * fv;
-
-    r = static_cast<uint8_t>(((int(c00 & 0xFF) * w00) + (int(c10 & 0xFF) * w10) + (int(c01 & 0xFF) * w01) + (int(c11 & 0xFF) * w11)) >> 16);
-    g = static_cast<uint8_t>(((int((c00 >> 8) & 0xFF) * w00) + (int((c10 >> 8) & 0xFF) * w10) + (int((c01 >> 8) & 0xFF) * w01) + (int((c11 >> 8) & 0xFF) * w11)) >> 16);
-    b = static_cast<uint8_t>(((int((c00 >> 16) & 0xFF) * w00) + (int((c10 >> 16) & 0xFF) * w10) + (int((c01 >> 16) & 0xFF) * w01) + (int((c11 >> 16) & 0xFF) * w11)) >> 16);
-    a = static_cast<uint8_t>(((int((c00 >> 24) & 0xFF) * w00) + (int((c10 >> 24) & 0xFF) * w10) + (int((c01 >> 24) & 0xFF) * w01) + (int((c11 >> 24) & 0xFF) * w11)) >> 16);
-}
 
 }  // namespace hd

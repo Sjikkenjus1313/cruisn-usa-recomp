@@ -48,6 +48,10 @@ public:
         if(!started&&queued>=prebuffer){SDL_PauseAudioDevice(dev,0);started=true;std::puts("[Stage99Z4 PlaybackStarted] prebuffer=3 packets");std::fflush(stdout);}
         return true;
     }
+    void set_paused(bool paused){
+        std::lock_guard<std::mutex> lock(mu);
+        if(!closed && dev && started) SDL_PauseAudioDevice(dev, paused ? 1 : 0);
+    }
     void close(){
         std::lock_guard<std::mutex> lock(mu);
         if(closed)return;

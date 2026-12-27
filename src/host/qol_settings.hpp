@@ -9,6 +9,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <functional>
 #include <string>
 
 namespace qol {
@@ -17,6 +18,11 @@ enum AspectMode : int {
     ASPECT_16_9 = 0,
     ASPECT_4_3 = 1,
     ASPECT_STRETCH = 2,
+};
+
+enum FpsMode : int {
+    FPS_SMOOTH_60 = 0,    // 60 FPS GPU-interpolated motion, authentic N64 30Hz gameplay speed & audio
+    FPS_ORIGINAL_30 = 1,  // Rock-solid steady original N64 30 FPS
 };
 
 enum TexFilterMode : int {
@@ -45,7 +51,8 @@ enum FogMode : int {
 struct Settings {
     bool fullscreen = false;
     int aspect_mode = ASPECT_16_9;
-    int res_scale = 2;              // 1=240p, 2=480p, 3=720p, 4=960p
+    int res_scale = 5;              // 1=240p, 2=480p, 3=720p, 4=960p, 5=Native Window
+    int fps_mode = FPS_SMOOTH_60;
     int tex_filter = FILTER_BILINEAR;
     int tex_detail = DETAIL_ARCADE_HD;
     int color_mode = COLOR_ARCADE_VIVID;
@@ -57,7 +64,8 @@ struct Settings {
 
     void apply_arcade_preset() {
         aspect_mode = ASPECT_16_9;
-        res_scale = 2;
+        res_scale = 5;
+        fps_mode = FPS_SMOOTH_60;
         tex_filter = FILTER_BILINEAR;
         tex_detail = DETAIL_ARCADE_HD;
         color_mode = COLOR_ARCADE_VIVID;
@@ -69,12 +77,37 @@ struct Settings {
     void apply_classic_preset() {
         aspect_mode = ASPECT_4_3;
         res_scale = 1;
+        fps_mode = FPS_ORIGINAL_30;
         tex_filter = FILTER_NEAREST;
         tex_detail = DETAIL_ORIGINAL;
         color_mode = COLOR_ORIGINAL_N64;
         fog_mode = FOG_ORIGINAL_N64;
         linear_present = false;
         hd_textures = false;
+    }
+
+    void resolve_render_size(int win_w, int win_h, int& out_w, int& out_h) const {
+        if (res_scale >= 5) {
+            int rw = std::max(320, win_w);
+            int rh = std::max(240, win_h);
+            if (aspect_mode != ASPECT_STRETCH) {
+                float target = target_aspect();
+                float cur = static_cast<float>(rw) / static_cast<float>(rh);
+                if (cur > target) rw = std::max(320, static_cast<int>(rh * target + 0.5f));
+                else rh = std::max(240, static_cast<int>(rw / target + 0.5f));
+            }
+            out_w = std::clamp(rw, 320, 3840);
+            out_h = std::clamp(rh, 240, 2160);
+            return;
+        }
+        const int s = std::clamp(res_scale, 1, 4);
+        out_h = 240 * s;
+        if (aspect_mode == ASPECT_16_9) {
+            static constexpr int kWideW[4] = {426, 854, 1280, 1706};
+            out_w = kWideW[s - 1];
+        } else {
+            out_w = 320 * s;
+        }
     }
 
     int internal_height() const {
@@ -84,7 +117,6 @@ struct Settings {
     int internal_width() const {
         const int s = std::clamp(res_scale, 1, 4);
         if (aspect_mode == ASPECT_16_9) {
-            // Exact even 16:9 widths: 426, 854, 1280, 1706
             static constexpr int kWideW[4] = {426, 854, 1280, 1706};
             return kWideW[s - 1];
         }
@@ -111,6 +143,7 @@ inline void save_settings(const Settings& s) {
     f << "fullscreen=" << (s.fullscreen ? 1 : 0) << "\n";
     f << "aspect_mode=" << s.aspect_mode << "\n";
     f << "res_scale=" << s.res_scale << "\n";
+    f << "fps_mode=" << s.fps_mode << "\n";
     f << "tex_filter=" << s.tex_filter << "\n";
     f << "tex_detail=" << s.tex_detail << "\n";
     f << "color_mode=" << s.color_mode << "\n";
@@ -133,7 +166,8 @@ inline void load_settings(Settings& s) {
         int v = std::atoi(line.substr(eq + 1).c_str());
         if (k == "fullscreen") s.fullscreen = (v != 0);
         else if (k == "aspect_mode") s.aspect_mode = std::clamp(v, 0, 2);
-        else if (k == "res_scale") s.res_scale = std::clamp(v, 1, 4);
+        else if (k == "res_scale") s.res_scale = std::clamp(v, 1, 5);
+        else if (k == "fps_mode") s.fps_mode = std::clamp(v, 0, 1);
         else if (k == "tex_filter") s.tex_filter = std::clamp(v, 0, 1);
         else if (k == "tex_detail") s.tex_detail = std::clamp(v, 0, 2);
         else if (k == "color_mode") s.color_mode = std::clamp(v, 0, 2);
@@ -215,6 +249,8 @@ inline const uint8_t* glyph_5x7(char c) {
         case '/': { static constexpr uint8_t g[7]={0x01,0x02,0x02,0x04,0x08,0x08,0x10}; return g; }
         case '(': { static constexpr uint8_t g[7]={0x02,0x04,0x08,0x08,0x08,0x04,0x02}; return g; }
         case ')': { static constexpr uint8_t g[7]={0x08,0x04,0x02,0x02,0x02,0x04,0x08}; return g; }
+        case '[': { static constexpr uint8_t g[7]={0x0E,0x08,0x08,0x08,0x08,0x08,0x0E}; return g; }
+        case ']': { static constexpr uint8_t g[7]={0x0E,0x02,0x02,0x02,0x02,0x02,0x0E}; return g; }
         case '<': { static constexpr uint8_t g[7]={0x02,0x04,0x08,0x10,0x08,0x04,0x02}; return g; }
         case '>': { static constexpr uint8_t g[7]={0x08,0x04,0x02,0x01,0x02,0x04,0x08}; return g; }
         case '\'': { static constexpr uint8_t g[7]={0x04,0x04,0x00,0x00,0x00,0x00,0x00}; return g; }
@@ -222,8 +258,9 @@ inline const uint8_t* glyph_5x7(char c) {
     }
 }
 
-inline void draw_text(SDL_Renderer* r, int x, int y, int scale, const char* text, SDL_Color col) {
-    SDL_SetRenderDrawColor(r, col.r, col.g, col.b, col.a);
+using RectFn = std::function<void(int x, int y, int w, int h, uint8_t r, uint8_t g, uint8_t b, uint8_t a)>;
+
+inline void draw_text_cb(const RectFn& fill_rect, int x, int y, int scale, const char* text, SDL_Color col) {
     int cx = x;
     for (const char* p = text; *p; ++p) {
         const uint8_t* rows = glyph_5x7(*p);
@@ -231,8 +268,7 @@ inline void draw_text(SDL_Renderer* r, int x, int y, int scale, const char* text
             uint8_t bits = rows[row];
             for (int col_i = 0; col_i < 5; ++col_i) {
                 if (bits & (1u << (4 - col_i))) {
-                    SDL_Rect rc{cx + col_i * scale, y + row * scale, scale, scale};
-                    SDL_RenderFillRect(r, &rc);
+                    fill_rect(cx + col_i * scale, y + row * scale, scale, scale, col.r, col.g, col.b, col.a);
                 }
             }
         }
@@ -256,23 +292,23 @@ struct MenuState {
             case 1:  // Aspect Ratio
                 s.aspect_mode = (s.aspect_mode + (dir > 0 ? 1 : 2)) % 3;
                 break;
-            case 2:  // Internal Resolution Scale
-                s.res_scale = 1 + ((s.res_scale - 1 + (dir > 0 ? 1 : 3)) % 4);
+            case 2:  // Internal Resolution Scale (1..5)
+                s.res_scale = 1 + ((s.res_scale - 1 + (dir > 0 ? 1 : 4)) % 5);
                 break;
-            case 3:  // Texture Filtering
+            case 3:  // Frame Rate
+                s.fps_mode = (s.fps_mode + 1) % 2;
+                break;
+            case 4:  // Texture Filtering
                 s.tex_filter = (s.tex_filter + 1) % 2;
                 break;
-            case 4:  // Texture Detail
+            case 5:  // Texture Detail
                 s.tex_detail = (s.tex_detail + (dir > 0 ? 1 : 2)) % 3;
                 break;
-            case 5:  // Arcade Color & Lighting
+            case 6:  // Arcade Color & Lighting
                 s.color_mode = (s.color_mode + (dir > 0 ? 1 : 2)) % 3;
                 break;
-            case 6:  // Distance Fog
+            case 7:  // Distance Fog
                 s.fog_mode = (s.fog_mode + (dir > 0 ? 1 : 2)) % 3;
-                break;
-            case 7:  // Scale Presentation Filter
-                s.linear_present = !s.linear_present;
                 break;
             case 8:  // HD Texture Packs
                 s.hd_textures = !s.hd_textures;
@@ -287,7 +323,7 @@ struct MenuState {
                 if (dir >= 0) s.apply_arcade_preset();
                 else s.apply_classic_preset();
                 break;
-            case 12: // Resume / Quit
+            case 12: // Resume
                 changed = false;
                 if (dir == 0) g_menu_open.store(false, std::memory_order_release);
                 break;
@@ -379,94 +415,87 @@ struct MenuState {
         else if (btn_b) { g_menu_open.store(false, std::memory_order_release); last_pad_nav_ms = now; }
     }
 
-    void render(SDL_Renderer* r, int win_w, int win_h, const Settings& s) const {
+    void render_cb(const RectFn& fill_rect, int win_w, int win_h, const Settings& s) const {
         if (!g_menu_open.load(std::memory_order_acquire)) return;
 
-        SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_BLEND);
-        SDL_SetRenderDrawColor(r, 4, 8, 22, 185);
-        SDL_Rect full{0, 0, win_w, win_h};
-        SDL_RenderFillRect(r, &full);
+        fill_rect(0, 0, win_w, win_h, 4, 8, 22, 165);
 
         const int scale = std::clamp(win_h / 300, 1, 3);
-        const int panel_w = std::min(win_w - 24, 340 * scale);
+        const int panel_w = std::min(win_w - 24, 360 * scale);
         const int row_h = 13 * scale;
         const int panel_h = std::min(win_h - 24, (kItemCount + 5) * row_h);
         const int px = (win_w - panel_w) / 2;
         const int py = (win_h - panel_h) / 2;
 
-        // Panel background + arcade gold border
-        SDL_SetRenderDrawColor(r, 12, 22, 52, 240);
-        SDL_Rect panel{px, py, panel_w, panel_h};
-        SDL_RenderFillRect(r, &panel);
-        SDL_SetRenderDrawColor(r, 255, 200, 40, 255);
-        SDL_RenderDrawRect(r, &panel);
-        SDL_Rect inner{px + 2, py + 2, panel_w - 4, panel_h - 4};
-        SDL_SetRenderDrawColor(r, 210, 60, 40, 255);
-        SDL_RenderDrawRect(r, &inner);
+        fill_rect(px, py, panel_w, panel_h, 12, 22, 52, 238);
+        // Gold border
+        const int b = std::max(2, scale);
+        fill_rect(px, py, panel_w, b, 255, 200, 40, 255);
+        fill_rect(px, py + panel_h - b, panel_w, b, 255, 200, 40, 255);
+        fill_rect(px, py, b, panel_h, 255, 200, 40, 255);
+        fill_rect(px + panel_w - b, py, b, panel_h, 255, 200, 40, 255);
 
-        draw_text(r, px + 14 * scale, py + 8 * scale, scale,
-                  "CRUIS'N USA ARCADE SETTINGS", SDL_Color{255, 220, 60, 255});
+        // Header bar
+        fill_rect(px + b, py + b, panel_w - 2 * b, row_h + 4 * scale, 185, 28, 36, 255);
+        draw_text_cb(fill_rect, px + 10 * scale, py + 5 * scale, scale,
+                     "CRUIS'N USA SETTINGS  [PAUSED]", SDL_Color{255, 235, 90, 255});
 
         static const char* kAspects[3] = {"16:9 WIDESCREEN", "4:3 ORIGINAL", "STRETCH"};
-        static const char* kScales[4] = {"1X (240P)", "2X (480P)", "3X (720P HD)", "4X (960P HD)"};
-        static const char* kFilters[2] = {"BILINEAR", "NEAREST (N64)"};
-        static const char* kDetails[3] = {"ARCADE HD", "CRISP SHARP", "ORIGINAL"};
-        static const char* kColors[3] = {"ARCADE VIVID", "BALANCED", "ORIGINAL N64"};
-        static const char* kFogs[3] = {"ARCADE LIGHT", "ORIGINAL N64", "OFF"};
+        static const char* kScales[5]  = {"1X (240P)", "2X (480P)", "3X (720P)", "4X (960P)", "NATIVE (GPU HD)"};
+        static const char* kFps[2]     = {"SMOOTH 60 FPS", "ORIGINAL N64 (30)"};
+        static const char* kFilters[2] = {"BILINEAR", "NEAREST"};
+        static const char* kDetails[3] = {"ARCADE HD (2X)", "CRISP SHARP", "ORIGINAL N64"};
+        static const char* kColors[3]  = {"ARCADE VIVID", "BALANCED", "ORIGINAL N64"};
+        static const char* kFog[3]     = {"ARCADE LIGHT", "ORIGINAL N64", "OFF"};
 
         const char* labels[kItemCount] = {
             "DISPLAY MODE",
             "ASPECT RATIO",
-            "INTERNAL RES",
+            "RESOLUTION",
+            "FRAME RATE",
             "TEX FILTERING",
-            "TEXTURE DETAIL",
+            "TEX DETAIL",
             "ARCADE COLOR",
             "DISTANCE FOG",
-            "SCALE FILTER",
-            "HD TEXTURE PACKS",
+            "HD TEX PACKS",
             "DUMP TEXTURES",
-            "FPS COUNTER",
-            "PRESET (L:N64 R:HD)",
+            "SHOW FPS",
+            "PRESET",
             "RESUME GAME",
         };
         const char* vals[kItemCount] = {
             s.fullscreen ? "FULLSCREEN" : "WINDOWED",
             kAspects[std::clamp(s.aspect_mode, 0, 2)],
-            kScales[std::clamp(s.res_scale - 1, 0, 3)],
+            kScales[std::clamp(s.res_scale - 1, 0, 4)],
+            kFps[std::clamp(s.fps_mode, 0, 1)],
             kFilters[std::clamp(s.tex_filter, 0, 1)],
             kDetails[std::clamp(s.tex_detail, 0, 2)],
             kColors[std::clamp(s.color_mode, 0, 2)],
-            kFogs[std::clamp(s.fog_mode, 0, 2)],
-            s.linear_present ? "LINEAR" : "NEAREST",
-            s.hd_textures ? "ON" : "OFF",
-            s.dump_textures ? "ON" : "OFF",
+            kFog[std::clamp(s.fog_mode, 0, 2)],
+            s.hd_textures ? "ON (TEXTURES/)" : "OFF",
+            s.dump_textures ? "ON (DUMP/)" : "OFF",
             s.show_fps ? "ON" : "OFF",
-            "APPLY PRESET",
-            "",
+            "< CLASSIC | ARCADE >",
+            "PRESS ESC / ENTER",
         };
 
-        int start_y = py + 24 * scale;
+        const int list_y = py + row_h + 10 * scale;
         for (int i = 0; i < kItemCount; ++i) {
-            int ry = start_y + i * row_h;
-            bool sel = (i == selected);
+            const int ry = list_y + i * row_h;
+            const bool sel = (i == selected);
             if (sel) {
-                SDL_SetRenderDrawColor(r, 230, 165, 25, 90);
-                SDL_Rect hl{px + 8 * scale, ry - 2 * scale, panel_w - 16 * scale, row_h - 1 * scale};
-                SDL_RenderFillRect(r, &hl);
+                fill_rect(px + 6 * scale, ry - 2 * scale, panel_w - 12 * scale, row_h - scale, 255, 195, 30, 235);
             }
-            SDL_Color lcol = sel ? SDL_Color{255, 245, 140, 255} : SDL_Color{215, 225, 240, 255};
-            SDL_Color vcol = sel ? SDL_Color{100, 255, 160, 255} : SDL_Color{160, 200, 255, 255};
-            draw_text(r, px + 14 * scale, ry, scale, labels[i], lcol);
-            if (vals[i][0] != '\0') {
-                char buf[48];
-                std::snprintf(buf, sizeof(buf), "< %s >", vals[i]);
-                draw_text(r, px + 165 * scale, ry, scale, buf, vcol);
-            }
+            const SDL_Color lcol = sel ? SDL_Color{12, 16, 36, 255} : SDL_Color{220, 232, 255, 255};
+            const SDL_Color vcol = sel ? SDL_Color{12, 16, 36, 255} : SDL_Color{255, 220, 95, 255};
+            draw_text_cb(fill_rect, px + 12 * scale, ry, scale, labels[i], lcol);
+            draw_text_cb(fill_rect, px + 146 * scale, ry, scale, vals[i], vcol);
         }
 
-        int foot_y = py + panel_h - 14 * scale;
-        draw_text(r, px + 14 * scale, foot_y, scale,
-                  "F1/ESC:CLOSE  ALT+ENTER:FULLSCREEN  Q:QUIT", SDL_Color{180, 190, 210, 255});
+        const int foot_y = py + panel_h - row_h - 4 * scale;
+        draw_text_cb(fill_rect, px + 10 * scale, foot_y, scale,
+                     "ARROWS:CHANGE  ESC/F1:RESUME  ALT+ENT:FULL  Q:QUIT",
+                     SDL_Color{160, 190, 240, 255});
     }
 };
 

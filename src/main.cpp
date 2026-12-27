@@ -3,6 +3,7 @@
 #include "release_output.hpp"
 #include "qol_settings.hpp"
 #include "hd_graphics.hpp"
+#include "gl_renderer.hpp"
 #include <SDL.h>
 #include "stage99z7c2b_capture.hpp"
 #include "stage99z7c2c_snapshot.hpp"
@@ -174,6 +175,9 @@ extern "C" void recomp_entrypoint(uint8_t* rdram, recomp_context* ctx);
 static volatile int g_vblank_interrupt_pending = 0;
 
 Uint32 vblank_timer_callback(Uint32 interval, void* param) {
+    if (qol::g_menu_open.load(std::memory_order_acquire)) {
+        return interval;
+    }
     g_timer_vi_ticks.fetch_add(1, std::memory_order_relaxed);
     g_vblank_interrupt_pending = 1;
     if (g_vi_message_queue) {
@@ -394,11 +398,11 @@ extern "C" void hle_osViSwapBuffer(uint8_t* rdram, uint32_t fb_vram) {
             uint32_t byte_off = (px_i * 2) ^ 2;
             g_completed_fb[px_i] = *(const uint16_t*)&raw_fb[byte_off];
         }
-        if (hd::g_hd.drew_this_frame) {
-            hd::g_hd.commit_from_hd();
-            hd::g_hd.drew_this_frame = false;
+        if (glr::g_bridge.drew_this_frame) {
+            glr::g_bridge.commit_scene();
+            glr::g_bridge.copy_pause_snapshot_to_rdram(rdram, phys);
         } else {
-            hd::g_hd.commit_from_legacy_fb(g_completed_fb, qol::g_settings);
+            glr::g_bridge.commit_legacy_fb(g_completed_fb);
         }
         g_fb_ready = true;
         stage96_swaps.fetch_add(1,std::memory_order_release);
@@ -479,9 +483,12 @@ static uint16_t g_tlut[256];
 
 struct RspVtx {
     float x, y, z, w;
+    float ox, oy, oz;
     float sx, sy, sz;
     float s, t;
     uint8_t r, g, b, a;
+    int32_t mvp_idx = -1;
+    bool valid_w = false;
 };
 static RspVtx g_rsp_vtx[32];
 
@@ -1038,106 +1045,16 @@ static void pxtrace_begin_frame() {
 template<class... Args> static int renderTrace19(const char *format, Args... args){
  return diagnostics19 ? std::printf(format,args...) : 0;
 }
-static void rasterize_screen_tri(const RspVtx& v0, const RspVtx& v1, const RspVtx& v2, int tile_idx) {
+static void emit_gpu_tri(const RspVtx& v0, const RspVtx& v1, const RspVtx& v2, int tile_idx, bool use_3d_mvp) {
     ++y3_tri;
-    float max_w = std::max({v0.w, v1.w, v2.w});
-    float min_w = std::min({v0.w, v1.w, v2.w});
-    if ((g_dl_frame_idx == 1200 || g_dl_frame_idx == 1800) && max_w > 1.5f) {
-        static int s_proj_logged = 0;
-        if (s_proj_logged < 2 && g_dl_frame_idx == 1200) {
-            s_proj_logged++;
-            renderTrace19("[ProjRace F1200] vp_scale=(%.1f,%.1f,%.1f) vp_trans=(%.1f,%.1f,%.1f) proj_r2=(%.4f,%.4f,%.4f,%.4f) proj_r3=(%.4f,%.4f,%.4f,%.4f)\n",
-                   g_vp_scale[0], g_vp_scale[1], g_vp_scale[2],
-                   g_vp_trans[0], g_vp_trans[1], g_vp_trans[2],
-                   g_proj_mtx[2][0], g_proj_mtx[2][1], g_proj_mtx[2][2], g_proj_mtx[2][3],
-                   g_proj_mtx[3][0], g_proj_mtx[3][1], g_proj_mtx[3][2], g_proj_mtx[3][3]);
-        }
-        static int s_vc_f1200 = 0, s_vc_f1800 = 0;
-        if ((g_dl_frame_idx == 1200 && min_w < 1000.0f) || (g_dl_frame_idx == 1800 && min_w < 760.0f)) {
-            int& vc = (g_dl_frame_idx == 1200) ? s_vc_f1200 : s_vc_f1800;
-            if (vc < 25) {
-                vc++;
-                const auto& tl = g_tiles[tile_idx & 7];
-                renderTrace19("  [VeryClose3D F%d #%d] timg=0x%06X fmt=%d siz=%d cc=(%d-%d)*%d+%d ccA=(%d-%d)*%d+%d rgba0=(%d,%d,%d,%d) scr=(%.1f,%.1f,z=%.4f)-(%.1f,%.1f,z=%.4f)-(%.1f,%.1f,z=%.4f) w=(%.1f,%.1f,%.1f) uv=(%.1f,%.1f)-(%.1f,%.1f) mask=(%d,%d) cms=(%d,%d) geom=0x%08X omL=0x%08X\n",
-                       g_dl_frame_idx, vc, g_timg_addr, tl.fmt, tl.siz,
-                       g_cc_a0, g_cc_b0, g_cc_c0, g_cc_d0,
-                       g_cc_Aa0, g_cc_Ab0, g_cc_Ac0, g_cc_Ad0,
-                       v0.r, v0.g, v0.b, v0.a,
-                       v0.sx, v0.sy, v0.sz, v1.sx, v1.sy, v1.sz, v2.sx, v2.sy, v2.sz,
-                       v0.w, v1.w, v2.w,
-                       v0.s, v0.t, v2.s, v2.t,
-                       tl.masks, tl.maskt, tl.cms, tl.cmt,
-                       g_geometry_mode, g_othermode_l);
-            }
-        }
-    }
-    if (max_w > 1.5f) {
-        g_frame_3d_cnt++;
-        if (min_w < g_frame_min_w) g_frame_min_w = min_w;
-        if (max_w > g_frame_max_w) g_frame_max_w = max_w;
-        bool is_close = (min_w < 5000.0f);
-        if (is_close) g_frame_close3d_cnt++;
-
-        if (g_dl_frame_idx > 0 && (g_dl_frame_idx % 120 == 0)) {
-            const auto& tl = g_tiles[tile_idx & 7];
-            if (is_close && g_frame_close3d_cnt <= 15) {
-                renderTrace19("  [Close3D F%d #%d] timg=0x%06X fmt=%d siz=%d cc=(%d-%d)*%d+%d rgba0=(%d,%d,%d,%d) scr=(%.1f,%.1f,z=%.1f)-(%.1f,%.1f)-(%.1f,%.1f) w=(%.1f,%.1f,%.1f) uv=(%.1f,%.1f)-(%.1f,%.1f) geom=0x%08X omL=0x%08X\n",
-                       g_dl_frame_idx, g_frame_close3d_cnt, g_timg_addr, tl.fmt, tl.siz,
-                       g_cc_a0, g_cc_b0, g_cc_c0, g_cc_d0,
-                       v0.r, v0.g, v0.b, v0.a,
-                       v0.sx, v0.sy, v0.sz, v1.sx, v1.sy, v2.sx, v2.sy,
-                       v0.w, v1.w, v2.w,
-                       v0.s, v0.t, v2.s, v2.t,
-                       g_geometry_mode, g_othermode_l);
-            } else if (!is_close && g_frame_3d_cnt <= 15) {
-                renderTrace19("  [Frame3D F%d #%d] timg=0x%06X fmt=%d siz=%d rgba0=(%d,%d,%d,%d) scr=(%.1f,%.1f,z=%.1f)-(%.1f,%.1f)-(%.1f,%.1f) w=(%.1f,%.1f,%.1f) uv=(%.1f,%.1f)-(%.1f,%.1f)\n",
-                       g_dl_frame_idx, g_frame_3d_cnt, g_timg_addr, tl.fmt, tl.siz,
-                       v0.r, v0.g, v0.b, v0.a,
-                       v0.sx, v0.sy, v0.sz, v1.sx, v1.sy, v2.sx, v2.sy,
-                       v0.w, v1.w, v2.w,
-                       v0.s, v0.t, v2.s, v2.t);
-            }
-        }
-    }
-    uint8_t* rdram = g_rdram->data();
     const qol::Settings cfg = qol::g_settings;
-    const float sc = hd::g_hd.scale_f;
-    const int hd_w = hd::g_hd.w;
-    const int hd_h = hd::g_hd.h;
-    const float ox = hd::g_hd.x_offset;
 
-    // Map N64 320x240 screen coordinates into HD coordinates (true 16:9 widescreen for 3D perspective!)
-    const float h0x = ox + v0.sx * sc, h0y = v0.sy * sc;
-    const float h1x = ox + v1.sx * sc, h1y = v1.sy * sc;
-    const float h2x = ox + v2.sx * sc, h2y = v2.sy * sc;
-
-    const bool wide_expand = (hd::g_hd.aspect_mode == qol::ASPECT_16_9) && g_is_perspective_proj && (g_scissor_ulx <= 2 && g_scissor_lrx >= 318);
-    const int sc_ulx = wide_expand ? 0 : std::clamp((int)std::floor(ox + g_scissor_ulx * sc), 0, hd_w);
-    const int sc_lrx = wide_expand ? hd_w : std::clamp((int)std::ceil(ox + g_scissor_lrx * sc), 0, hd_w);
-    const int sc_uly = std::clamp((int)std::floor(g_scissor_uly * sc), 0, hd_h);
-    const int sc_lry = std::clamp((int)std::ceil(g_scissor_lry * sc), 0, hd_h);
-
-    int min_x = std::max(sc_ulx, (int)std::floor(std::min({h0x, h1x, h2x})));
-    int max_x = std::min(sc_lrx - 1, (int)std::ceil(std::max({h0x, h1x, h2x})));
-    int min_y = std::max(sc_uly, (int)std::floor(std::min({h0y, h1y, h2y})));
-    int max_y = std::min(sc_lry - 1, (int)std::ceil(std::max({h0y, h1y, h2y})));
-
-    if (min_x > max_x || min_y > max_y) return;
-
-    float area = (h2x - h0x) * (h1y - h0y) - (h2y - h0y) * (h1x - h0x);
-    if (std::abs(area) < 0.01f) return;
-
-    // Front-facing (CCW in NDC, Y flipped in screen space) has area > 0
     bool cull_front = (g_geometry_mode & 0x00001000u) != 0;
     bool cull_back  = (g_geometry_mode & 0x00002000u) != 0;
     if (cull_front && cull_back) return;
-    if (cull_back && area <= 0.0f) return;
-    if (cull_front && area >= 0.0f) return;
 
-    // G_ZBUFFER in geometry mode is NOT equivalent to the RDP's Z_CMP/Z_UPD.
-    const bool z_cmp = (g_othermode_l & 0x00000010u) != 0; // Z_CMP
-    const bool z_upd = (g_othermode_l & 0x00000020u) != 0; // Z_UPD
-    if (z_upd && !z_cmp) ++g_probe_zupdate_no_zcompare;
+    const bool z_cmp = (g_othermode_l & 0x00000010u) != 0;
+    const bool z_upd = (g_othermode_l & 0x00000020u) != 0;
     uint32_t cycle_type = (g_othermode_h >> 20) & 3u;
     bool two_cycle = (cycle_type == 1u);
     bool copy_mode = (cycle_type == 3u);
@@ -1147,161 +1064,101 @@ static void rasterize_screen_tri(const RspVtx& v0, const RspVtx& v1, const RspVt
     bool alpha_cvg_sel = (g_othermode_l & 0x2000u) != 0;
     bool cvg_x_alpha   = (g_othermode_l & 0x1000u) != 0;
     bool is_xlu_blend  = (zmode == 2u) || (((g_othermode_l >> 18) & 0x3u) == 0u);
-    const bool use_bilinear = (cfg.tex_filter == qol::FILTER_BILINEAR);
-
-    float inv_area = 1.0f / area;
 
     const RspTile& tile = g_tiles[tile_idx & 7];
     float uls_f = tile.uls / 4.0f;
     float ult_f = tile.ult / 4.0f;
-
-    float inv_w0 = 1.0f / std::max(v0.w, 0.1f);
-    float inv_w1 = 1.0f / std::max(v1.w, 0.1f);
-    float inv_w2 = 1.0f / std::max(v2.w, 0.1f);
-
     float shift_s = 1.0f, shift_t = 1.0f;
     if (tile.shifts > 0 && tile.shifts <= 10) shift_s = 1.0f / (float)(1 << tile.shifts);
     else if (tile.shifts > 10) shift_s = (float)(1 << (16 - tile.shifts));
     if (tile.shiftt > 0 && tile.shiftt <= 10) shift_t = 1.0f / (float)(1 << tile.shiftt);
     else if (tile.shiftt > 10) shift_t = (float)(1 << (16 - tile.shiftt));
 
-    const hd::CachedTex* cached_tex = nullptr;
+    glr::DrawCmd cmd{};
+    cmd.mvp_idx = use_3d_mvp ? v0.mvp_idx : -1;
+
+    bool is_persp = false;
+    if (use_3d_mvp && v0.mvp_idx >= 0 && v0.mvp_idx < (int32_t)glr::g_bridge.working.mvps.size()) {
+        is_persp = glr::g_bridge.working.mvps[(size_t)v0.mvp_idx].is_perspective;
+    } else {
+        is_persp = g_is_perspective_proj || (std::max({v0.w, v1.w, v2.w}) > 1.5f);
+    }
+
+    if (is_persp) {
+        glr::g_bridge.frame_has_3d_persp = true;
+        cmd.space_mode = glr::SPACE_3D_PERSP;
+    } else if (!glr::g_bridge.frame_has_3d_persp) {
+        cmd.space_mode = glr::SPACE_2D_FILL;
+    } else {
+        float mn_x = std::min({v0.sx, v1.sx, v2.sx});
+        float mx_x = std::max({v0.sx, v1.sx, v2.sx});
+        cmd.space_mode = (mn_x <= 16.0f && mx_x >= 304.0f) ? glr::SPACE_2D_FILL : glr::SPACE_2D_HUD;
+    }
+
     if (g_cc_uses_tex || copy_mode) {
         int tw = (tile.lrs >= tile.uls) ? (((tile.lrs - tile.uls) >> 2) + 1) : ((tile.masks > 0) ? (1 << tile.masks) : 32);
         int th = (tile.lrt >= tile.ult) ? (((tile.lrt - tile.ult) >> 2) + 1) : ((tile.maskt > 0) ? (1 << tile.maskt) : 32);
         if (tw <= 0) tw = (tile.masks > 0) ? (1 << tile.masks) : 32;
         if (th <= 0) th = (tile.maskt > 0) ? (1 << tile.maskt) : 32;
-        cached_tex = &hd::g_tex_cache.fetch(
+        const hd::CachedTex& ctex = hd::g_tex_cache.fetch(
             tile, tw, th, g_tmem, g_tlut, g_tlut_loaded, cfg,
             [&](int u, int v, uint8_t& r, uint8_t& g, uint8_t& b, uint8_t& a) {
                 sample_tmem_texel_rgba(tile, u, v, r, g, b, a);
             });
+        cmd.tex_hash = ctex.hash;
+        cmd.tex_w = ctex.w;
+        cmd.tex_h = ctex.h;
+        cmd.tex_scale = ctex.scale;
+        cmd.use_tex = 1;
     }
 
-    // Hoisted barycentric edge increments (fast incremental scanline loop for HD/720p/960p!)
-    const float dw0_dx = (h2y - h1y) * inv_area;
-    const float dw0_dy = -(h2x - h1x) * inv_area;
-    const float dw1_dx = (h0y - h2y) * inv_area;
-    const float dw1_dy = -(h0x - h2x) * inv_area;
+    cmd.cms = tile.cms; cmd.cmt = tile.cmt; cmd.masks = tile.masks; cmd.maskt = tile.maskt;
+    cmd.sc_ulx = g_scissor_ulx; cmd.sc_uly = g_scissor_uly;
+    cmd.sc_lrx = g_scissor_lrx; cmd.sc_lry = g_scissor_lry;
 
-    const float s0_w = v0.s * inv_w0, s1_w = v1.s * inv_w1, s2_w = v2.s * inv_w2;
-    const float t0_w = v0.t * inv_w0, t1_w = v1.t * inv_w1, t2_w = v2.t * inv_w2;
+    cmd.cc_a0 = g_cc_a0; cmd.cc_b0 = g_cc_b0; cmd.cc_c0 = g_cc_c0; cmd.cc_d0 = g_cc_d0;
+    cmd.cc_Aa0 = g_cc_Aa0; cmd.cc_Ab0 = g_cc_Ab0; cmd.cc_Ac0 = g_cc_Ac0; cmd.cc_Ad0 = g_cc_Ad0;
+    cmd.cc_a1 = g_cc_a1; cmd.cc_b1 = g_cc_b1; cmd.cc_c1 = g_cc_c1; cmd.cc_d1 = g_cc_d1;
+    cmd.cc_Aa1 = g_cc_Aa1; cmd.cc_Ab1 = g_cc_Ab1; cmd.cc_Ac1 = g_cc_Ac1; cmd.cc_Ad1 = g_cc_Ad1;
 
-    float w0_row = ((min_x + 0.5f - h1x) * (h2y - h1y) - (min_y + 0.5f - h1y) * (h2x - h1x)) * inv_area;
-    float w1_row = ((min_x + 0.5f - h2x) * (h0y - h2y) - (min_y + 0.5f - h2y) * (h0x - h2x)) * inv_area;
+    cmd.prim[0] = g_prim_r / 255.0f; cmd.prim[1] = g_prim_g / 255.0f;
+    cmd.prim[2] = g_prim_b / 255.0f; cmd.prim[3] = g_prim_a / 255.0f;
+    cmd.env[0]  = g_env_r  / 255.0f; cmd.env[1]  = g_env_g  / 255.0f;
+    cmd.env[2]  = g_env_b  / 255.0f; cmd.env[3]  = g_env_a  / 255.0f;
+    cmd.fog[0]  = g_fog_r  / 255.0f; cmd.fog[1]  = g_fog_g  / 255.0f;
+    cmd.fog[2]  = g_fog_b  / 255.0f; cmd.fog[3]  = g_fog_a  / 255.0f;
 
-    uint32_t* hd_color = hd::g_hd.color.data();
-    float* hd_zbuf = hd::g_hd.zbuf.data();
+    cmd.two_cycle = two_cycle ? 1 : 0;
+    cmd.copy_mode = copy_mode ? 1 : 0;
+    cmd.fog_enabled = (fog_enabled && g_fog_params_set) ? 1 : 0;
+    cmd.z_cmp = z_cmp ? 1 : 0;
+    cmd.z_upd = z_upd ? 1 : 0;
+    cmd.cull_mode = cull_back ? 1 : (cull_front ? 2 : 0);
+    cmd.alpha_cutout = alpha_cutout ? 1 : 0;
+    cmd.alpha_cvg_sel = alpha_cvg_sel ? 1 : 0;
+    cmd.cvg_x_alpha = cvg_x_alpha ? 1 : 0;
+    cmd.is_xlu_blend = is_xlu_blend ? 1 : 0;
 
-    for (int y = min_y; y <= max_y; ++y) {
-        float w0 = w0_row;
-        float w1 = w1_row;
-        uint32_t* color_row = hd_color + (size_t)y * hd_w;
-        float* z_row = hd_zbuf + (size_t)y * hd_w;
-
-        for (int x = min_x; x <= max_x; ++x, w0 += dw0_dx, w1 += dw1_dx) {
-            float w2 = 1.0f - w0 - w1;
-            if (w0 >= -1e-4f && w1 >= -1e-4f && w2 >= -1e-4f) {
-                float pz = w0 * v0.sz + w1 * v1.sz + w2 * v2.sz;
-                if (z_cmp && pz > z_row[x]) {
-                    continue;
-                }
-
-                uint8_t sr = (uint8_t)std::clamp((int)(w0 * v0.r + w1 * v1.r + w2 * v2.r), 0, 255);
-                uint8_t sg = (uint8_t)std::clamp((int)(w0 * v0.g + w1 * v1.g + w2 * v2.g), 0, 255);
-                uint8_t sb = (uint8_t)std::clamp((int)(w0 * v0.b + w1 * v1.b + w2 * v2.b), 0, 255);
-                if (sr > 140 && sr < 165 && sg > 140 && sg < 165 && sb > 140 && sb < 165) {
-                    sr = 220; sg = 220; sb = 220;
-                }
-                uint8_t sa = (uint8_t)std::clamp((int)(w0 * v0.a + w1 * v1.a + w2 * v2.a), 0, 255);
-
-                uint8_t tr = 255, tg = 255, tb = 255, ta = 255;
-                if (cached_tex != nullptr) {
-                    float inv_w = w0 * inv_w0 + w1 * inv_w1 + w2 * inv_w2;
-                    float w_corr = (inv_w > 1e-6f) ? (1.0f / inv_w) : 1.0f;
-                    float s_persp = (w0 * s0_w + w1 * s1_w + w2 * s2_w) * w_corr;
-                    float t_persp = (w0 * t0_w + w1 * t1_w + w2 * t2_w) * w_corr;
-                    float u_f = s_persp * shift_s - uls_f;
-                    float v_f = t_persp * shift_t - ult_f;
-                    hd::sample_cached_tex(*cached_tex, u_f, v_f,
-                                          tile.cms, tile.cmt, tile.masks, tile.maskt,
-                                          use_bilinear, tr, tg, tb, ta);
-                }
-                if (copy_mode) {
-                    if (ta > 16) {
-                        int or_ = tr, og_ = tg, ob_ = tb;
-                        hd::apply_arcade_grade(or_, og_, ob_, cfg.color_mode);
-                        color_row[x] = hd::pack_rgba(or_, og_, ob_, 255);
-                    }
-                    continue;
-                }
-
-                int ar, ag, ab, br, bg, bb, cr, cg, cb, dr, dg, db;
-                eval_cc_rgb(g_cc_a0, false, false, 255, 255, 255, 255, tr, tg, tb, ta, sr, sg, sb, sa, ar, ag, ab);
-                eval_cc_rgb(g_cc_b0, false, false, 255, 255, 255, 255, tr, tg, tb, ta, sr, sg, sb, sa, br, bg, bb);
-                eval_cc_rgb(g_cc_c0, true,  false, 255, 255, 255, 255, tr, tg, tb, ta, sr, sg, sb, sa, cr, cg, cb);
-                eval_cc_rgb(g_cc_d0, false, true,  255, 255, 255, 255, tr, tg, tb, ta, sr, sg, sb, sa, dr, dg, db);
-
-                int out_r = std::clamp(((ar - br) * cr) / 255 + dr, 0, 255);
-                int out_g = std::clamp(((ag - bg) * cg) / 255 + dg, 0, 255);
-                int out_b = std::clamp(((ab - bb) * cb) / 255 + db, 0, 255);
-
-                int aa = eval_cc_alpha(g_cc_Aa0, false, 255, ta, sa);
-                int ab_a = eval_cc_alpha(g_cc_Ab0, false, 255, ta, sa);
-                int ac = eval_cc_alpha(g_cc_Ac0, true,  255, ta, sa);
-                int ad = eval_cc_alpha(g_cc_Ad0, false, 255, ta, sa);
-                int out_a = std::clamp(((aa - ab_a) * ac) / 255 + ad, 0, 255);
-
-                if (two_cycle) {
-                    int c_r = out_r, c_g = out_g, c_b = out_b, c_a = out_a;
-                    eval_cc_rgb(g_cc_a1, false, false, c_r, c_g, c_b, c_a, tr, tg, tb, ta, sr, sg, sb, sa, ar, ag, ab);
-                    eval_cc_rgb(g_cc_b1, false, false, c_r, c_g, c_b, c_a, tr, tg, tb, ta, sr, sg, sb, sa, br, bg, bb);
-                    eval_cc_rgb(g_cc_c1, true,  false, c_r, c_g, c_b, c_a, tr, tg, tb, ta, sr, sg, sb, sa, cr, cg, cb);
-                    eval_cc_rgb(g_cc_d1, false, true,  c_r, c_g, c_b, c_a, tr, tg, tb, ta, sr, sg, sb, sa, dr, dg, db);
-                    out_r = std::clamp(((ar - br) * cr) / 255 + dr, 0, 255);
-                    out_g = std::clamp(((ag - bg) * cg) / 255 + dg, 0, 255);
-                    out_b = std::clamp(((ab - bb) * cb) / 255 + db, 0, 255);
-
-                    aa = eval_cc_alpha(g_cc_Aa1, false, c_a, ta, sa);
-                    ab_a = eval_cc_alpha(g_cc_Ab1, false, c_a, ta, sa);
-                    ac = eval_cc_alpha(g_cc_Ac1, true,  c_a, ta, sa);
-                    ad = eval_cc_alpha(g_cc_Ad1, false, c_a, ta, sa);
-                    out_a = std::clamp(((aa - ab_a) * ac) / 255 + ad, 0, 255);
-                }
-
-                if (fog_enabled) {
-                    if (g_fog_params_set && cfg.fog_mode != qol::FOG_OFF) {
-                        int fog_w = (cfg.fog_mode == qol::FOG_ARCADE_LIGHT) ? ((sa * 115) >> 8) : (int)sa;
-                        out_r = (out_r * (255 - fog_w) + (int)g_fog_r * fog_w) / 255;
-                        out_g = (out_g * (255 - fog_w) + (int)g_fog_g * fog_w) / 255;
-                        out_b = (out_b * (255 - fog_w) + (int)g_fog_b * fog_w) / 255;
-                    }
-                    out_a = ((alpha_cutout || zmode == 2u) && g_cc_uses_tex) ? ta : 255;
-                }
-
-                if (alpha_cvg_sel && !cvg_x_alpha && !is_xlu_blend) {
-                    out_a = 255;
-                }
-                if (out_a > 16) {
-                    hd::apply_arcade_grade(out_r, out_g, out_b, cfg.color_mode);
-                    if (out_a < 250) {
-                        uint32_t dst_c = color_row[x];
-                        int dst_r = dst_c & 0xFF;
-                        int dst_g = (dst_c >> 8) & 0xFF;
-                        int dst_b = (dst_c >> 16) & 0xFF;
-                        out_r = (out_r * out_a + dst_r * (255 - out_a)) / 255;
-                        out_g = (out_g * out_a + dst_g * (255 - out_a)) / 255;
-                        out_b = (out_b * out_a + dst_b * (255 - out_a)) / 255;
-                    }
-                    color_row[x] = hd::pack_rgba(out_r, out_g, out_b, 255);
-                    if (z_upd && out_a > 128) z_row[x] = pz;
-                }
-            }
+    auto mk_v = [&](const RspVtx& v) -> glr::GlVertex {
+        glr::GlVertex gv{};
+        if (use_3d_mvp) {
+            gv.x = v.ox; gv.y = v.oy; gv.z = v.oz; gv.w = 1.0f;
+        } else {
+            gv.x = v.sx; gv.y = v.sy; gv.z = v.sz; gv.w = 1.0f;
         }
-        w0_row += dw0_dy;
-        w1_row += dw1_dy;
-    }
-    (void)rdram;
+        gv.u = v.s * shift_s - uls_f;
+        gv.v = v.t * shift_t - ult_f;
+        gv.r = v.r / 255.0f;
+        gv.g = v.g / 255.0f;
+        gv.b = v.b / 255.0f;
+        gv.a = v.a / 255.0f;
+        return gv;
+    };
+    glr::g_bridge.working.push_tri(cmd, mk_v(v0), mk_v(v1), mk_v(v2));
+}
+
+static void rasterize_screen_tri(const RspVtx& v0, const RspVtx& v1, const RspVtx& v2, int tile_idx) {
+    emit_gpu_tri(v0, v1, v2, tile_idx, false);
 }
 
 static inline RspVtx lerp_rsp_vtx(const RspVtx& a, const RspVtx& b, float t) {
@@ -1458,6 +1315,17 @@ static void draw_rsp_tri(uint8_t* rdram, int i0, int i1, int i2, int tile_idx) {
         }
         g_pxtrace_fan = 0;
     }
+    // Fast GPU path: if all 3 vertices share a valid MVP matrix, let OpenGL hardware
+    // transform, clip, and interpolate at 60 FPS!
+    const RspVtx& va = g_rsp_vtx[i0];
+    const RspVtx& vb = g_rsp_vtx[i1];
+    const RspVtx& vc = g_rsp_vtx[i2];
+    if (va.valid_w && vb.valid_w && vc.valid_w &&
+        va.mvp_idx >= 0 && va.mvp_idx == vb.mvp_idx && vb.mvp_idx == vc.mvp_idx) {
+        emit_gpu_tri(va, vb, vc, tile_idx, true);
+        return;
+    }
+
     RspVtx poly_a[12];
     RspVtx poly_b[12];
     poly_a[0] = g_rsp_vtx[i0];
@@ -1530,39 +1398,16 @@ static void draw_rsp_tri(uint8_t* rdram, int i0, int i1, int i2, int tile_idx) {
 static void draw_texrect(int ulx_fp, int uly_fp, int lrx_fp, int lry_fp, int tile_idx,
                          int16_t s_fp, int16_t t_fp, int16_t dsdx_fp, int16_t dtdy_fp, bool flip) {
     ++y3_rect;
-    uint8_t* rdram = g_rdram->data();
     const qol::Settings cfg = qol::g_settings;
     uint32_t cycle_type = (g_othermode_h >> 20) & 3u;
     bool two_cycle = (cycle_type == 1u);
     bool copy_mode = (cycle_type == 2u);
 
-    int x0 = ulx_fp >> 2;
-    int y0 = uly_fp >> 2;
-    int x1 = copy_mode ? ((lrx_fp >> 2) + 1) : (lrx_fp >> 2);
-    int y1 = copy_mode ? ((lry_fp >> 2) + 1) : (lry_fp >> 2);
-
-    const float sc = hd::g_hd.scale_f;
-    const int hd_w = hd::g_hd.w;
-    const int hd_h = hd::g_hd.h;
-    const float ox = hd::g_hd.x_offset;
-
-    // Expand full-width backdrops (sky, fades) across 16:9 widescreen; keep HUD/sprites crisp & centered!
-    const bool full_backdrop = (hd::g_hd.aspect_mode == qol::ASPECT_16_9) && (x0 <= 2 && x1 >= 318);
-    int hx0 = full_backdrop ? 0 : (int)std::floor(ox + x0 * sc);
-    int hx1 = full_backdrop ? hd_w : (int)std::ceil(ox + x1 * sc);
-    int hy0 = (int)std::floor(y0 * sc);
-    int hy1 = (int)std::ceil(y1 * sc);
-
-    int sc_ulx = full_backdrop ? 0 : std::clamp((int)std::floor(ox + g_scissor_ulx * sc), 0, hd_w);
-    int sc_lrx = full_backdrop ? hd_w : std::clamp((int)std::ceil(ox + g_scissor_lrx * sc), 0, hd_w);
-    int sc_uly = std::clamp((int)std::floor(g_scissor_uly * sc), 0, hd_h);
-    int sc_lry = std::clamp((int)std::ceil(g_scissor_lry * sc), 0, hd_h);
-
-    int min_x = std::max(sc_ulx, hx0);
-    int max_x = std::min(sc_lrx, hx1);
-    int min_y = std::max(sc_uly, hy0);
-    int max_y = std::min(sc_lry, hy1);
-    if (min_x >= max_x || min_y >= max_y) return;
+    float x0 = (float)(ulx_fp >> 2);
+    float y0 = (float)(uly_fp >> 2);
+    float x1 = (float)(copy_mode ? ((lrx_fp >> 2) + 1) : (lrx_fp >> 2));
+    float y1 = (float)(copy_mode ? ((lry_fp >> 2) + 1) : (lry_fp >> 2));
+    if (x1 <= x0 || y1 <= y0) return;
 
     const RspTile& tile = g_tiles[tile_idx & 7];
     float uls_f = tile.uls / 4.0f;
@@ -1583,83 +1428,59 @@ static void draw_texrect(int ulx_fp, int uly_fp, int lrx_fp, int lry_fp, int til
     int th = (tile.lrt >= tile.ult) ? (((tile.lrt - tile.ult) >> 2) + 1) : ((tile.maskt > 0) ? (1 << tile.maskt) : 32);
     if (tw <= 0) tw = (tile.masks > 0) ? (1 << tile.masks) : 32;
     if (th <= 0) th = (tile.maskt > 0) ? (1 << tile.maskt) : 32;
-    const hd::CachedTex& cached_tex = hd::g_tex_cache.fetch(
+    const hd::CachedTex& ctex = hd::g_tex_cache.fetch(
         tile, tw, th, g_tmem, g_tlut, g_tlut_loaded, cfg,
         [&](int u, int v, uint8_t& r, uint8_t& g, uint8_t& b, uint8_t& a) {
             sample_tmem_texel_rgba(tile, u, v, r, g, b, a);
         });
-    const bool use_bilinear = (cfg.tex_filter == qol::FILTER_BILINEAR);
-    const float inv_sc_x = full_backdrop ? ((float)(x1 - x0) / std::max(1.0f, (float)(hx1 - hx0))) : (1.0f / sc);
-    const float inv_sc_y = 1.0f / sc;
 
-    uint32_t* hd_color = hd::g_hd.color.data();
+    glr::DrawCmd cmd{};
+    cmd.mvp_idx = -1;
+    // Before 3D world renders (sky, horizon, 2D menu screens) OR full-width fades: fill 16:9 edge-to-edge (zero black bars!)
+    const bool fill_wide = (!glr::g_bridge.frame_has_3d_persp) || (x0 <= 16.0f && x1 >= 304.0f);
+    cmd.space_mode = fill_wide ? glr::SPACE_2D_FILL : glr::SPACE_2D_HUD;
+    cmd.tex_hash = ctex.hash;
+    cmd.tex_w = ctex.w;
+    cmd.tex_h = ctex.h;
+    cmd.tex_scale = ctex.scale;
+    cmd.use_tex = 1;
+    cmd.cms = tile.cms; cmd.cmt = tile.cmt; cmd.masks = tile.masks; cmd.maskt = tile.maskt;
+    cmd.sc_ulx = g_scissor_ulx; cmd.sc_uly = g_scissor_uly;
+    cmd.sc_lrx = g_scissor_lrx; cmd.sc_lry = g_scissor_lry;
 
-    for (int y = min_y; y < max_y; ++y) {
-        float dy = ((float)(y - hy0) + 0.5f) * inv_sc_y;
-        uint32_t* color_row = hd_color + (size_t)y * hd_w;
-        for (int x = min_x; x < max_x; ++x) {
-            float dx = ((float)(x - hx0) + 0.5f) * inv_sc_x;
-            float cur_s = flip ? (s_start + dy * dsdx) : (s_start + dx * dsdx);
-            float cur_t = flip ? (t_start + dx * dtdy) : (t_start + dy * dtdy);
-            float u_f = cur_s * shift_s - uls_f;
-            float v_f = cur_t * shift_t - ult_f;
+    cmd.cc_a0 = g_cc_a0; cmd.cc_b0 = g_cc_b0; cmd.cc_c0 = g_cc_c0; cmd.cc_d0 = g_cc_d0;
+    cmd.cc_Aa0 = g_cc_Aa0; cmd.cc_Ab0 = g_cc_Ab0; cmd.cc_Ac0 = g_cc_Ac0; cmd.cc_Ad0 = g_cc_Ad0;
+    cmd.cc_a1 = g_cc_a1; cmd.cc_b1 = g_cc_b1; cmd.cc_c1 = g_cc_c1; cmd.cc_d1 = g_cc_d1;
+    cmd.cc_Aa1 = g_cc_Aa1; cmd.cc_Ab1 = g_cc_Ab1; cmd.cc_Ac1 = g_cc_Ac1; cmd.cc_Ad1 = g_cc_Ad1;
+    cmd.prim[0] = g_prim_r / 255.0f; cmd.prim[1] = g_prim_g / 255.0f;
+    cmd.prim[2] = g_prim_b / 255.0f; cmd.prim[3] = g_prim_a / 255.0f;
+    cmd.env[0]  = g_env_r  / 255.0f; cmd.env[1]  = g_env_g  / 255.0f;
+    cmd.env[2]  = g_env_b  / 255.0f; cmd.env[3]  = g_env_a  / 255.0f;
+    cmd.fog[0]  = g_fog_r  / 255.0f; cmd.fog[1]  = g_fog_g  / 255.0f;
+    cmd.fog[2]  = g_fog_b  / 255.0f; cmd.fog[3]  = g_fog_a  / 255.0f;
+    cmd.two_cycle = two_cycle ? 1 : 0;
+    cmd.copy_mode = copy_mode ? 1 : 0;
+    cmd.is_texrect = 1;
 
-            uint8_t tr = 255, tg = 255, tb = 255, ta = 255;
-            hd::sample_cached_tex(cached_tex, u_f, v_f,
-                                  tile.cms, tile.cmt, tile.masks, tile.maskt,
-                                  use_bilinear, tr, tg, tb, ta);
+    float dx = x1 - x0;
+    float dy = y1 - y0;
+    auto uv_at = [&](float px, float py, float& uo, float& vo) {
+        float cs = flip ? (s_start + py * dsdx) : (s_start + px * dsdx);
+        float ct = flip ? (t_start + px * dtdy) : (t_start + py * dtdy);
+        uo = cs * shift_s - uls_f;
+        vo = ct * shift_t - ult_f;
+    };
+    float u00, v00, u10, v10, u11, v11, u01, v01;
+    uv_at(0.0f, 0.0f, u00, v00);
+    uv_at(dx,   0.0f, u10, v10);
+    uv_at(dx,   dy,   u11, v11);
+    uv_at(0.0f, dy,   u01, v01);
 
-            int out_r = tr, out_g = tg, out_b = tb, out_a = ta;
-            if (!copy_mode) {
-                int ar, ag, ab, br, bg, bb, cr, cg, cb, dr, dg, db;
-                eval_cc_rgb(g_cc_a0, false, false, 255, 255, 255, 255, tr, tg, tb, ta, 255, 255, 255, 255, ar, ag, ab);
-                eval_cc_rgb(g_cc_b0, false, false, 255, 255, 255, 255, tr, tg, tb, ta, 255, 255, 255, 255, br, bg, bb);
-                eval_cc_rgb(g_cc_c0, true,  false, 255, 255, 255, 255, tr, tg, tb, ta, 255, 255, 255, 255, cr, cg, cb);
-                eval_cc_rgb(g_cc_d0, false, true,  255, 255, 255, 255, tr, tg, tb, ta, 255, 255, 255, 255, dr, dg, db);
-                out_r = std::clamp(((ar - br) * cr) / 255 + dr, 0, 255);
-                out_g = std::clamp(((ag - bg) * cg) / 255 + dg, 0, 255);
-                out_b = std::clamp(((ab - bb) * cb) / 255 + db, 0, 255);
-
-                int aa = eval_cc_alpha(g_cc_Aa0, false, 255, ta, 255);
-                int ab_a = eval_cc_alpha(g_cc_Ab0, false, 255, ta, 255);
-                int ac = eval_cc_alpha(g_cc_Ac0, true,  255, ta, 255);
-                int ad = eval_cc_alpha(g_cc_Ad0, false, 255, ta, 255);
-                out_a = std::clamp(((aa - ab_a) * ac) / 255 + ad, 0, 255);
-
-                if (two_cycle) {
-                    int c_r = out_r, c_g = out_g, c_b = out_b, c_a = out_a;
-                    eval_cc_rgb(g_cc_a1, false, false, c_r, c_g, c_b, c_a, tr, tg, tb, ta, 255, 255, 255, 255, ar, ag, ab);
-                    eval_cc_rgb(g_cc_b1, false, false, c_r, c_g, c_b, c_a, tr, tg, tb, ta, 255, 255, 255, 255, br, bg, bb);
-                    eval_cc_rgb(g_cc_c1, true,  false, c_r, c_g, c_b, c_a, tr, tg, tb, ta, 255, 255, 255, 255, cr, cg, cb);
-                    eval_cc_rgb(g_cc_d1, false, true,  c_r, c_g, c_b, c_a, tr, tg, tb, ta, 255, 255, 255, 255, dr, dg, db);
-                    out_r = std::clamp(((ar - br) * cr) / 255 + dr, 0, 255);
-                    out_g = std::clamp(((ag - bg) * cg) / 255 + dg, 0, 255);
-                    out_b = std::clamp(((ab - bb) * cb) / 255 + db, 0, 255);
-
-                    aa = eval_cc_alpha(g_cc_Aa1, false, c_a, ta, 255);
-                    ab_a = eval_cc_alpha(g_cc_Ab1, false, c_a, ta, 255);
-                    ac = eval_cc_alpha(g_cc_Ac1, true,  c_a, ta, 255);
-                    ad = eval_cc_alpha(g_cc_Ad1, false, c_a, ta, 255);
-                    out_a = std::clamp(((aa - ab_a) * ac) / 255 + ad, 0, 255);
-                }
-            }
-
-            if (out_a > 16) {
-                hd::apply_arcade_grade(out_r, out_g, out_b, cfg.color_mode);
-                if (!copy_mode && out_a < 250) {
-                    uint32_t dst_c = color_row[x];
-                    int dst_r = dst_c & 0xFF;
-                    int dst_g = (dst_c >> 8) & 0xFF;
-                    int dst_b = (dst_c >> 16) & 0xFF;
-                    out_r = (out_r * out_a + dst_r * (255 - out_a)) / 255;
-                    out_g = (out_g * out_a + dst_g * (255 - out_a)) / 255;
-                    out_b = (out_b * out_a + dst_b * (255 - out_a)) / 255;
-                }
-                color_row[x] = hd::pack_rgba(out_r, out_g, out_b, 255);
-            }
-        }
-    }
-    (void)rdram;
+    glr::GlVertex q0{x0, y0, 0.0f, 1.0f, u00, v00, 1, 1, 1, 1};
+    glr::GlVertex q1{x1, y0, 0.0f, 1.0f, u10, v10, 1, 1, 1, 1};
+    glr::GlVertex q2{x1, y1, 0.0f, 1.0f, u11, v11, 1, 1, 1, 1};
+    glr::GlVertex q3{x0, y1, 0.0f, 1.0f, u01, v01, 1, 1, 1, 1};
+    glr::g_bridge.working.push_quad(cmd, q0, q1, q2, q3);
 }
 
 static void execute_fast3d_dl(uint8_t* rdram, uint32_t dl_vram, int depth) {
@@ -1697,7 +1518,7 @@ static void execute_fast3d_dl(uint8_t* rdram, uint32_t dl_vram, int depth) {
         g_model_sp = 0;
         for (int zi = 0; zi < 320 * 240; ++zi) g_zbuf[zi] = 1e9f;
         g_scissor_ulx = 0; g_scissor_uly = 0; g_scissor_lrx = 320; g_scissor_lry = 240;
-        hd::g_hd.begin_dl(qol::g_settings);
+        glr::g_bridge.begin_dl(g_cur_seg);
     }
     uint32_t pc = resolve_rsp_addr(dl_vram);
     static int dbg_tri_logs = 0;
@@ -1722,9 +1543,6 @@ static void execute_fast3d_dl(uint8_t* rdram, uint32_t dl_vram, int depth) {
         }
 
         if (op == 0xB8) { // G_ENDDL
-            if (depth == 0 && hd::g_hd.drew_this_frame) {
-                hd::g_hd.downsample_to_rdram(rdram, g_cimg_addr);
-            }
             break;
         } else if (op == 0x06) { // G_DL
             uint8_t branch = (uint8_t)((w0 >> 16) & 0xFF);
@@ -1969,6 +1787,18 @@ static void execute_fast3d_dl(uint8_t* rdram, uint32_t dl_vram, int depth) {
             int n = ((w0 >> 20) & 0x0F) + 1;
             int v0_idx = (w0 >> 16) & 0x0F;
             uint32_t addr = resolve_rsp_addr(w1);
+
+            glr::MvpEntry me{};
+            std::memcpy(me.mvp, g_mvp_mtx, sizeof(me.mvp));
+            me.base_key = (uint64_t(pc - 8) << 32) | uint64_t(addr);
+            me.is_perspective = g_is_perspective_proj;
+            me.vp_tx = g_vp_trans[0]; me.vp_ty = g_vp_trans[1];
+            me.vp_sx = g_vp_scale[0]; me.vp_sy = g_vp_scale[1];
+            me.vp_tz = g_vp_trans[2]; me.vp_sz = g_vp_scale[2];
+            me.fog_mul = (float)g_fog_mul; me.fog_off = (float)g_fog_off;
+            me.fog_vtx = ((g_geometry_mode & 0x00010000u) != 0 && g_fog_params_set);
+            int32_t cur_mvp_idx = glr::g_bridge.working.push_mvp(me);
+
             for (int i = 0; i < n && (v0_idx + i) < 32; ++i) {
                 uint32_t va = addr + i * 16;
                 if (va + 16 > 0x00800000u) break;
@@ -1984,6 +1814,9 @@ static void execute_fast3d_dl(uint8_t* rdram, uint32_t dl_vram, int depth) {
                 float cw = vx * g_mvp_mtx[0][3] + vy * g_mvp_mtx[1][3] + vz * g_mvp_mtx[2][3] + g_mvp_mtx[3][3];
 
                 RspVtx& dst = g_rsp_vtx[v0_idx + i];
+                dst.ox = vx; dst.oy = vy; dst.oz = vz;
+                dst.mvp_idx = cur_mvp_idx;
+                dst.valid_w = (std::abs(cw) > 1e-5f);
                 if (g_bridge_source_active) {
                     g_bridge_source_vertex_addr[v0_idx + i] = va;
                     g_bridge_source_vertex_mtx_pc[v0_idx + i] = g_bridge_source_last_mtx_pc;
@@ -2341,20 +2174,28 @@ static void execute_fast3d_dl(uint8_t* rdram, uint32_t dl_vram, int depth) {
                 int uly = ((w1 >> 0)  & 0xFFF) >> 2;
                 if (ulx < 0) ulx = 0; if (uly < 0) uly = 0;
                 if (lrx >= 320) lrx = 319; if (lry >= 240) lry = 239;
-                int fr = ((g_fill_color >> 11) & 0x1F) * 255 / 31;
-                int fg = ((g_fill_color >> 6)  & 0x1F) * 255 / 31;
-                int fb = ((g_fill_color >> 1)  & 0x1F) * 255 / 31;
-                hd::apply_arcade_grade(fr, fg, fb, qol::g_settings.color_mode);
-                const uint32_t rgba = hd::pack_rgba(fr, fg, fb, 255);
-                const float sc = hd::g_hd.scale_f;
-                const bool wide_fill = (hd::g_hd.aspect_mode == qol::ASPECT_16_9) && (ulx <= 2 && lrx >= 317);
-                int hx0 = wide_fill ? 0 : std::clamp((int)std::floor(hd::g_hd.x_offset + ulx * sc), 0, hd::g_hd.w);
-                int hx1 = wide_fill ? hd::g_hd.w : std::clamp((int)std::ceil(hd::g_hd.x_offset + (lrx + 1) * sc), 0, hd::g_hd.w);
-                int hy0 = std::clamp((int)std::floor(uly * sc), 0, hd::g_hd.h);
-                int hy1 = std::clamp((int)std::ceil((lry + 1) * sc), 0, hd::g_hd.h);
-                for (int y = hy0; y < hy1; ++y) {
-                    uint32_t* row = hd::g_hd.color.data() + (size_t)y * hd::g_hd.w;
-                    std::fill(row + hx0, row + hx1, rgba);
+                const bool is_black_overscan_bar =
+                    (qol::g_settings.aspect_mode == qol::ASPECT_16_9) &&
+                    ((g_fill_color & 0xFFFEu) == 0u) &&
+                    ((ulx <= 4 && lrx <= 24) || (ulx >= 296 && lrx >= 316));
+                if (!is_black_overscan_bar) {
+                    float fr = (((g_fill_color >> 11) & 0x1F) * 255 / 31) / 255.0f;
+                    float fg = (((g_fill_color >> 6)  & 0x1F) * 255 / 31) / 255.0f;
+                    float fb = (((g_fill_color >> 1)  & 0x1F) * 255 / 31) / 255.0f;
+                    glr::DrawCmd cmd{};
+                    cmd.mvp_idx = -1;
+                    const bool wide_fill = (!glr::g_bridge.frame_has_3d_persp) || (ulx <= 16 && lrx >= 304);
+                    cmd.space_mode = wide_fill ? glr::SPACE_2D_FILL : glr::SPACE_2D_HUD;
+                    cmd.sc_ulx = g_scissor_ulx; cmd.sc_uly = g_scissor_uly;
+                    cmd.sc_lrx = g_scissor_lrx; cmd.sc_lry = g_scissor_lry;
+                    cmd.is_fillrect = 1;
+                    float x0 = (float)ulx, y0 = (float)uly, x1 = (float)(lrx + 1), y1 = (float)(lry + 1);
+                    glr::g_bridge.working.push_quad(
+                        cmd,
+                        glr::GlVertex{x0, y0, 0.0f, 1.0f, 0, 0, fr, fg, fb, 1.0f},
+                        glr::GlVertex{x1, y0, 0.0f, 1.0f, 0, 0, fr, fg, fb, 1.0f},
+                        glr::GlVertex{x1, y1, 0.0f, 1.0f, 0, 0, fr, fg, fb, 1.0f},
+                        glr::GlVertex{x0, y1, 0.0f, 1.0f, 0, 0, fr, fg, fb, 1.0f});
                 }
                 for (int y = uly; y <= lry; ++y) {
                     for (int x = ulx; x <= lrx; ++x) {
@@ -2367,7 +2208,11 @@ static void execute_fast3d_dl(uint8_t* rdram, uint32_t dl_vram, int depth) {
 }
 
 extern "C" void stage99z4_audio_close();
+extern "C" void stage99z4_audio_set_paused(bool paused);
 extern "C" void hle_submit_frame(uint8_t* rdram, recomp_context* ctx) {
+    while (qol::g_menu_open.load(std::memory_order_acquire) && g_running) {
+        SDL_Delay(10);
+    }
     if (!g_running) { stage99z4_audio_close(); exit(0); }
     const auto y3_enter=Y3Clock::now();
     static thread_local auto y3_prev=y3_enter;
@@ -2889,15 +2734,30 @@ extern "C" void hle_submit_frame(uint8_t* rdram, recomp_context* ctx) {
     const double y3_a_cpu1=y3_cpu();const auto y3_s0=Y3Clock::now();
     const bool y4_active=(cur_state_cb==E9_BIND_AC6DF3689325A1898E07 &&
         (uint32_t)MEM_W(0,E9_BIND_0750E8B5778C2F168064)==2u);
-    unsigned y4_wait=16;
-    if(y4_active){
-        const auto elapsed=std::chrono::duration_cast<std::chrono::microseconds>(
-            y3_s0-y3_enter).count();
-        y4_wait=y4_delay_us(elapsed);
-        ++y4_paced;
+    racing17.store(y4_active);
+
+    // High-precision steady-clock pacing: locks race simulation to rock-solid 30.00 Hz
+    // (and menus to 60.00 Hz) so gameplay speed & audio stay 100% authentic at any resolution.
+    static thread_local Y3Clock::time_point s_pace_deadline{};
+    static thread_local bool s_pace_init = false;
+    const auto target_period = std::chrono::microseconds(y4_active ? 33333 : 16667);
+    if (!s_pace_init || (y3_s0 - s_pace_deadline) > std::chrono::milliseconds(80)) {
+        s_pace_deadline = y3_enter + target_period;
+        s_pace_init = true;
+    } else {
+        s_pace_deadline += target_period;
     }
-    racing17.store(y4_active);y4_requested+=y4_wait;
-    if(y4_wait) SDL_Delay(y4_wait);
+    while (g_running && !qol::g_menu_open.load(std::memory_order_acquire)) {
+        auto now_p = Y3Clock::now();
+        if (now_p >= s_pace_deadline) break;
+        auto rem_us = std::chrono::duration_cast<std::chrono::microseconds>(s_pace_deadline - now_p).count();
+        if (rem_us > 2000) SDL_Delay(1);
+    }
+    if (y4_active) {
+        ++y4_paced;
+        const auto elapsed = std::chrono::duration_cast<std::chrono::microseconds>(y3_s0 - y3_enter).count();
+        y4_requested += y4_delay_us(elapsed);
+    }
     const auto y3_end=Y3Clock::now();
     ++y3_n;y3_ds+=y3_draw;y3_as+=y3_ms(y3_a0,y3_s0);
     if(y3_draw_cpu>=0){y3_dc+=y3_draw_cpu;++y3_dc_n;}
@@ -3012,30 +2872,38 @@ int main(int argc, char** argv) {
     // Standalone uses SDL input only; never change the launching terminal.
 
     qol::load_settings(qol::g_settings);
-    hd::g_hd.configure(qol::g_settings);
 
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMECONTROLLER | SDL_INIT_TIMER) < 0) {
         return release_startup_error("SDL_Init",SDL_GetError());
     }
 
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 3);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
+    SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
+    SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 24);
+
     const int init_w = (qol::g_settings.aspect_mode == qol::ASPECT_16_9) ? 1280 : 960;
     const int init_h = 720;
-    Uint32 win_flags = SDL_WINDOW_SHOWN | SDL_WINDOW_RESIZABLE;
+    Uint32 win_flags = SDL_WINDOW_SHOWN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_OPENGL;
     if (qol::g_settings.fullscreen) win_flags |= SDL_WINDOW_FULLSCREEN_DESKTOP;
 
-    SDL_Window* window = SDL_CreateWindow("Cruis'n USA Recomp (F1: Settings | Alt+Enter: Fullscreen)",
+    SDL_Window* window = SDL_CreateWindow("Cruis'n USA Recomp (Esc/F1: Settings | Alt+Enter: Fullscreen)",
         SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, init_w, init_h, win_flags);
     if(!window)return release_startup_error("SDL_CreateWindow",SDL_GetError());
-    SDL_Renderer* renderer = SDL_CreateRenderer(window, -1, SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC);
-    if(!renderer) renderer = SDL_CreateRenderer(window, -1, SDL_RENDERER_SOFTWARE);
-    if(!renderer)return release_startup_error("SDL_CreateRenderer",SDL_GetError());
 
-    int tex_w = qol::g_settings.internal_width();
-    int tex_h = qol::g_settings.internal_height();
-    bool tex_linear = qol::g_settings.linear_present;
-    SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, tex_linear ? "1" : "0");
-    SDL_Texture* texture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STREAMING, tex_w, tex_h);
-    if(!texture)return release_startup_error("SDL_CreateTexture",SDL_GetError());
+    SDL_GLContext gl_ctx = SDL_GL_CreateContext(window);
+    if (!gl_ctx) {
+        SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_COMPATIBILITY);
+        gl_ctx = SDL_GL_CreateContext(window);
+    }
+    if (!gl_ctx) return release_startup_error("SDL_GL_CreateContext", SDL_GetError());
+    SDL_GL_SetSwapInterval(1);
+
+    glr::Renderer gl_renderer;
+    if (!gl_renderer.init()) {
+        return release_startup_error("GLRenderer", "Failed to initialize OpenGL 3.3 renderer");
+    }
 
     SDL_GameController* controller = nullptr;
     for (int i = 0; i < SDL_NumJoysticks(); ++i) {
@@ -3068,6 +2936,11 @@ int main(int argc, char** argv) {
     SDL_Event event;
     uint32_t frame_count = 0;
     Stage96FPS stage96_fps;
+    bool prev_menu_active = false;
+    glr::SceneFrame active_frame;
+    uint64_t active_serial = 0;
+    auto active_arrival = std::chrono::steady_clock::now();
+    double active_period = 1.0 / 30.0;
 
     while (g_running) {
         while (SDL_PollEvent(&event)) {
@@ -3082,6 +2955,10 @@ int main(int argc, char** argv) {
             g_running = false;
         }
         const bool menu_active = qol::g_menu_open.load(std::memory_order_acquire);
+        if (menu_active != prev_menu_active) {
+            stage99z4_audio_set_paused(menu_active);
+            prev_menu_active = menu_active;
+        }
 
         uint16_t buttons = 0; int8_t stick_x = 0; int8_t stick_y = 0;
         const Uint8* keystate = SDL_GetKeyboardState(NULL);
@@ -3203,39 +3080,37 @@ int main(int argc, char** argv) {
         }
 
         *(uint32_t*)&(*g_rdram)[0x00147680] = 0;
-        uint64_t stage96_serial=0;
-        bool stage96_uploaded=false;
+        uint64_t stage96_serial = stage96_swaps.load(std::memory_order_acquire);
+        bool got_new_scene = false;
         {
-            std::lock_guard<std::mutex> hd_lk(hd::g_hd.present_mtx);
-            stage96_serial = stage96_swaps.load(std::memory_order_acquire);
-            if (hd::g_hd.present_ready && !hd::g_hd.present_color.empty()) {
-                if (hd::g_hd.present_w != tex_w || hd::g_hd.present_h != tex_h || qol::g_settings.linear_present != tex_linear) {
-                    tex_w = hd::g_hd.present_w;
-                    tex_h = hd::g_hd.present_h;
-                    tex_linear = qol::g_settings.linear_present;
-                    SDL_DestroyTexture(texture);
-                    SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, tex_linear ? "1" : "0");
-                    texture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STREAMING, tex_w, tex_h);
-                }
-                if (texture) {
-                    stage96_uploaded = (SDL_UpdateTexture(texture, NULL, hd::g_hd.present_color.data(), tex_w * 4) == 0);
-                }
+            std::lock_guard<std::mutex> lk(glr::g_bridge.mtx);
+            if (glr::g_bridge.serial != active_serial) {
+                active_frame = glr::g_bridge.published;
+                active_serial = glr::g_bridge.serial;
+                active_arrival = glr::g_bridge.last_commit_time;
+                active_period = glr::g_bridge.smoothed_period_s;
+                got_new_scene = true;
             }
         }
-        static bool z7c2_reported=false;
-        if(stage96_uploaded && !z7c2_reported){
-            std::printf("[Stage99Z7C2A FrameSync] locked completed HD frame upload %dx%d serial=%llu\n",tex_w,tex_h,(unsigned long long)stage96_serial);
-            std::fflush(stdout);z7c2_reported=true;
-        }
+
         int win_w = 0, win_h = 0;
-        SDL_GetRendererOutputSize(renderer, &win_w, &win_h);
-        SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
-        SDL_RenderClear(renderer);
-        if (texture) {
-            SDL_Rect dst_rect = qol::compute_present_rect(win_w, win_h, qol::g_settings);
-            SDL_RenderCopy(renderer, texture, NULL, &dst_rect);
+        SDL_GL_GetDrawableSize(window, &win_w, &win_h);
+        if (win_w < 1) win_w = 640;
+        if (win_h < 1) win_h = 480;
+
+        float interp_t = 1.0f;
+        if (qol::g_settings.fps_mode == qol::FPS_SMOOTH_60 && !menu_active && active_frame.is_racing && !active_frame.is_legacy) {
+            double elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now() - active_arrival).count();
+            interp_t = std::clamp(static_cast<float>(elapsed / std::max(0.015, active_period)), 0.0f, 1.0f);
         }
-        stage96_fps.draw(renderer);
+
+        int fb_w = 0, fb_h = 0;
+        gl_renderer.render_frame(active_frame, interp_t, win_w, win_h, qol::g_settings, got_new_scene, fb_w, fb_h);
+
+        gl_renderer.begin_ui();
+        auto fill_cb = [&](int x, int y, int w, int h, uint8_t r, uint8_t g, uint8_t b, uint8_t a) {
+            gl_renderer.ui_fill_rect(x, y, w, h, r, g, b, a);
+        };
         if (qol::g_settings.show_fps) {
             static uint32_t fps_last = 0, fps_frames = 0, fps_val = 0;
             ++fps_frames;
@@ -3245,23 +3120,31 @@ int main(int argc, char** argv) {
                 fps_frames = 0;
                 fps_last = now_ms;
             }
-            char badge[64];
-            std::snprintf(badge, sizeof(badge), "%u FPS  %dx%d", fps_val, tex_w, tex_h);
-            qol::draw_text(renderer, 12, 12, 2, badge, SDL_Color{255, 230, 80, 255});
+            char badge[96];
+            const char* mode_tag = (qol::g_settings.fps_mode == qol::FPS_SMOOTH_60) ? "60FPS" : "30FPS";
+            std::snprintf(badge, sizeof(badge), "%u FPS  %dx%d  %s", fps_val, fb_w, fb_h, mode_tag);
+            fill_cb(8, 8, (int)std::strlen(badge) * 12 + 12, 22, 0, 0, 0, 150);
+            qol::draw_text_cb(fill_cb, 14, 12, 2, badge, SDL_Color{255, 230, 80, 255});
         }
-        qol::g_menu.render(renderer, win_w, win_h, qol::g_settings);
-        SDL_RenderPresent(renderer);
-        stage96_fps.presented(stage96_serial,stage96_uploaded);
+        qol::g_menu.render_cb(fill_cb, win_w, win_h, qol::g_settings);
+        gl_renderer.flush_ui(win_w, win_h);
 
+        SDL_GL_SwapWindow(window);
+        stage96_fps.presented(stage96_serial, got_new_scene);
 
-        if(racing17.load()){
+        if (!menu_active && qol::g_settings.fps_mode == qol::FPS_ORIGINAL_30 && racing17.load()) {
             std::unique_lock<std::mutex> lk17(z7c2_frame_mutex);
-            ready17.wait_for(lk17,std::chrono::milliseconds(16),[&]{return stage96_swaps.load(std::memory_order_acquire)!=stage96_serial;});
-        }else SDL_Delay(16);
+            ready17.wait_for(lk17, std::chrono::milliseconds(34), [&] {
+                return stage96_swaps.load(std::memory_order_acquire) != stage96_serial || qol::g_menu_open.load(std::memory_order_acquire);
+            });
+        }
     }
 
     g_running = false;
+    stage99z4_audio_set_paused(false);
     SDL_RemoveTimer(vblank_timer);
+    gl_renderer.shutdown();
+    SDL_GL_DeleteContext(gl_ctx);
     stage99z4_audio_close();
 
     std::fflush(nullptr); std::_Exit(0);
