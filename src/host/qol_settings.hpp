@@ -17,7 +17,6 @@ namespace qol {
 enum AspectMode : int {
     ASPECT_16_9 = 0,
     ASPECT_4_3 = 1,
-    ASPECT_STRETCH = 2,
 };
 
 enum FpsMode : int {
@@ -90,12 +89,10 @@ struct Settings {
         if (res_scale >= 5) {
             int rw = std::max(320, win_w);
             int rh = std::max(240, win_h);
-            if (aspect_mode != ASPECT_STRETCH) {
-                float target = target_aspect();
-                float cur = static_cast<float>(rw) / static_cast<float>(rh);
-                if (cur > target) rw = std::max(320, static_cast<int>(rh * target + 0.5f));
-                else rh = std::max(240, static_cast<int>(rw / target + 0.5f));
-            }
+            float target = target_aspect();
+            float cur = static_cast<float>(rw) / static_cast<float>(rh);
+            if (cur > target) rw = std::max(320, static_cast<int>(rh * target + 0.5f));
+            else rh = std::max(240, static_cast<int>(rw / target + 0.5f));
             out_w = std::clamp(rw, 320, 3840);
             out_h = std::clamp(rh, 240, 2160);
             return;
@@ -165,7 +162,7 @@ inline void load_settings(Settings& s) {
         std::string k = line.substr(0, eq);
         int v = std::atoi(line.substr(eq + 1).c_str());
         if (k == "fullscreen") s.fullscreen = (v != 0);
-        else if (k == "aspect_mode") s.aspect_mode = std::clamp(v, 0, 2);
+        else if (k == "aspect_mode") s.aspect_mode = (v == 1) ? ASPECT_4_3 : ASPECT_16_9;
         else if (k == "res_scale") s.res_scale = std::clamp(v, 1, 5);
         else if (k == "fps_mode") s.fps_mode = std::clamp(v, 0, 1);
         else if (k == "tex_filter") s.tex_filter = std::clamp(v, 0, 1);
@@ -182,9 +179,6 @@ inline void load_settings(Settings& s) {
 
 inline SDL_Rect compute_present_rect(int win_w, int win_h, const Settings& s) {
     if (win_w <= 0 || win_h <= 0) return SDL_Rect{0, 0, 640, 480};
-    if (s.aspect_mode == ASPECT_STRETCH) {
-        return SDL_Rect{0, 0, win_w, win_h};
-    }
     const float target = s.target_aspect();
     const float win_aspect = static_cast<float>(win_w) / static_cast<float>(win_h);
     int dst_w = win_w;
@@ -289,8 +283,8 @@ struct MenuState {
                 s.fullscreen = !s.fullscreen;
                 SDL_SetWindowFullscreen(win, s.fullscreen ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0);
                 break;
-            case 1:  // Aspect Ratio
-                s.aspect_mode = (s.aspect_mode + (dir > 0 ? 1 : 2)) % 3;
+            case 1:  // Aspect Ratio (16:9 Widescreen / 4:3 Original)
+                s.aspect_mode = (s.aspect_mode + 1) % 2;
                 break;
             case 2:  // Internal Resolution Scale (1..5)
                 s.res_scale = 1 + ((s.res_scale - 1 + (dir > 0 ? 1 : 4)) % 5);
@@ -440,7 +434,7 @@ struct MenuState {
         draw_text_cb(fill_rect, px + 10 * scale, py + 5 * scale, scale,
                      "CRUIS'N USA SETTINGS  [PAUSED]", SDL_Color{255, 235, 90, 255});
 
-        static const char* kAspects[3] = {"16:9 WIDESCREEN", "4:3 ORIGINAL", "STRETCH"};
+        static const char* kAspects[2] = {"16:9 WIDESCREEN", "4:3 ORIGINAL"};
         static const char* kScales[5]  = {"1X (240P)", "2X (480P)", "3X (720P)", "4X (960P)", "NATIVE (GPU HD)"};
         static const char* kFps[2]     = {"SMOOTH 60 FPS", "ORIGINAL N64 (30)"};
         static const char* kFilters[2] = {"BILINEAR", "NEAREST"};
@@ -465,7 +459,7 @@ struct MenuState {
         };
         const char* vals[kItemCount] = {
             s.fullscreen ? "FULLSCREEN" : "WINDOWED",
-            kAspects[std::clamp(s.aspect_mode, 0, 2)],
+            kAspects[std::clamp(s.aspect_mode, 0, 1)],
             kScales[std::clamp(s.res_scale - 1, 0, 4)],
             kFps[std::clamp(s.fps_mode, 0, 1)],
             kFilters[std::clamp(s.tex_filter, 0, 1)],

@@ -97,9 +97,9 @@ Saves (Controller Pak `.mpk` and cartridge EEPROM `.eep`) are stored locally in 
 All display, frame rate, and Arcade HD visual enhancements can be configured live in the `Esc`/`F1` Settings Menu (which cleanly pauses gameplay and audio while open) and are saved automatically to `cruisn_settings.ini`:
 - **Hardware OpenGL 3.3 Renderer:** Renders at `1x` (240p) through `4x` (960p) or **Native Window Resolution (1080p/1440p/4K)** on your GPU with zero frame-rate drops.
 - **Frame Rate Modes:** Choose between **Smooth 60 FPS** (GPU 3D transform interpolation for buttery-smooth 60Hz motion at authentic N64 gameplay speed with untouched audio) or **Original N64 (30 FPS)** (rock-solid steady N64 cadence).
-- **Display & Aspect Ratio:** Fullscreen/Windowed (`Alt+Enter`/`F11`), edge-to-edge **16:9 Widescreen** (expanded 3D horizontal FOV, full-width skies/menus with no side black bars, and unstretched HUD), **4:3 Original** (exact pillarbox), or Stretch.
-- **Arcade Texture & Visual Overhaul:** 4-tap N64-accurate bilinear texture filtering, procedural **2x Arcade HD** edge-aware texture upscaling with detail sharpening, vibrant **Arcade Vivid** color grading, and reduced **Arcade Light** distance fog.
-- **Custom HD Texture Packs:** Enable `Dump Textures` in the menu to export active game textures as 32-bit BMPs into `textures_dump/<hash>_<w>x<h>.bmp`. Place replacement HD BMPs at `textures/<hash>.bmp` next to the executable to load them automatically!
+- **Display & Aspect Ratio:** Fullscreen/Windowed (`Alt+Enter`/`F11`), edge-to-edge **16:9 Widescreen** (expanded 3D horizontal FOV, full-width skies/menus with no side black bars, and unstretched HUD), or **4:3 Original** (exact pillarbox).
+- **Arcade Texture & Visual Overhaul:** 4-tap N64-accurate bilinear texture filtering with distance anti-shimmer supersampling, procedural **2x Arcade HD** edge-aware texture upscaling with detail sharpening, vibrant **Arcade Vivid** color grading, and reduced **Arcade Light** distance fog.
+- **Custom HD Texture Packs (Modder Tool):** Leave `Dump Textures` **OFF** during normal play. Enable it temporarily only if you want to export original textures as 32-bit BMPs into `textures_dump/<hash>_<w>x<h>.bmp` to repaint or AI-upscale them, then place your HD replacements at `textures/<hash>.bmp` next to the executable.
 - **One-Click Presets:** Switch anytime between **Arcade HD 60FPS** and **Classic N64** presets.
 
 ---

@@ -3,6 +3,7 @@
 #include "qol_settings.hpp"
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <condition_variable>
 #include <cstdint>
@@ -145,6 +146,8 @@ class AsyncDumpWorker {
                 dir_created = true;
             }
             save_bmp_rgba(job.path, job.w, job.h, job.pixels);
+            // Pace disk writes gently so Dump Textures never contends with game/audio threads on NTFS
+            std::this_thread::sleep_for(std::chrono::milliseconds(3));
         }
     }
 

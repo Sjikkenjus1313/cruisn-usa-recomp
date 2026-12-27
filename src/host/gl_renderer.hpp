@@ -295,7 +295,7 @@ struct FrameBridge {
     static float camera_space_cost(const MvpEntry& prev, const MvpEntry& curr) {
         if (prev.tex_hash != curr.tex_hash) return 1e9f;
 
-        // 1. Check upper 3x3 orientation/scale continuity (must not flip or jump > 0.12)
+        // 1. Check upper 3x3 orientation/scale continuity (allows fast cornering, rejects flips/cuts)
         float max_rot_diff = 0.0f;
         float basis_scale = 0.001f;
         for (int r = 0; r < 3; ++r) {
@@ -306,11 +306,11 @@ struct FrameBridge {
                 max_rot_diff = std::max(max_rot_diff, std::fabs(p - m));
             }
         }
-        if (max_rot_diff > basis_scale * 0.12f) return 1e9f;
+        if (max_rot_diff > basis_scale * 0.25f) return 1e9f;
 
         // 2. Check projection continuity
         for (int i = 0; i < 16; ++i) {
-            if (std::fabs(prev.proj[i] - curr.proj[i]) > std::max(0.15f, std::fabs(curr.proj[i]) * 0.12f)) {
+            if (std::fabs(prev.proj[i] - curr.proj[i]) > std::max(0.25f, std::fabs(curr.proj[i]) * 0.18f)) {
                 return 1e9f;
             }
         }
@@ -320,18 +320,20 @@ struct FrameBridge {
         float cx = curr.model[12], cy = curr.model[13], cz = curr.model[14];
 
         // NEVER match objects on opposite sides of the road (prevents trees/signs flying across road!)
-        if (std::fabs(px) > 250.0f && std::fabs(cx) > 250.0f && (px * cx) < 0.0f) return 1e9f;
+        if (std::fabs(px) > 350.0f && std::fabs(cx) > 350.0f && (px * cx) < 0.0f) return 1e9f;
 
         float dx = std::fabs(cx - px);
         float dy = std::fabs(cy - py);
         float dz = std::fabs(cz - pz);
 
-        // Normalize displacement against object depth so nearby cars/trees require tight lateral accuracy
-        float dist = std::max(400.0f, std::fabs(cz));
-        if (dx > dist * 0.18f || dy > dist * 0.18f || dz > std::max(1800.0f, dist * 0.30f)) {
+        // Allow high-speed forward road travel (60-250+ MPH!) while keeping lateral matching tight
+        float dist = std::max(1500.0f, std::fabs(cz));
+        if (dx > std::max(1200.0f, dist * 0.45f) ||
+            dy > std::max(1000.0f, dist * 0.40f) ||
+            dz > std::max(12000.0f, dist * 1.50f)) {
             return 1e9f;
         }
-        return (dx * 2.5f + dy * 2.5f + dz) / dist + (max_rot_diff / basis_scale);
+        return (dx * 2.0f + dy * 2.0f + dz * 0.25f) / dist + (max_rot_diff / basis_scale);
     }
 
     void match_mvps_for_interp() {
@@ -371,7 +373,7 @@ struct FrameBridge {
             if (it == by_key.end()) continue;
 
             size_t best_idx = SIZE_MAX;
-            float best_cost = 0.45f;
+            float best_cost = 1.85f;
             for (size_t cand : it->second) {
                 if (used[cand]) continue;
                 float cost = camera_space_cost(prev_mvps[cand], m);
@@ -664,16 +666,7 @@ int wrap_hd(int c, int sz, int cm, int mask, int sc) {
     return min(w, sz - 1);
 }
 
-vec4 sample_n64_tex(vec2 uv_nat) {
-    int tw = u_tex_info.x;
-    int th = u_tex_info.y;
-    int sc = max(1, u_tex_info.z);
-    vec2 uv = uv_nat * float(sc);
-    if (u_tex_info.w == 0) {
-        int ui = wrap_hd(int(floor(uv.x)), tw, u_wrap.x, u_wrap.z, sc);
-        int vi = wrap_hd(int(floor(uv.y)), th, u_wrap.y, u_wrap.w, sc);
-        return texelFetch(u_tex, ivec2(ui, vi), 0);
-    }
+vec4 sample_bilinear_at(vec2 uv, int tw, int th, int sc) {
     vec2 p = uv - vec2(0.5);
     vec2 p0 = floor(p);
     vec2 f = clamp(p - p0, 0.0, 1.0);
@@ -686,6 +679,32 @@ vec4 sample_n64_tex(vec2 uv_nat) {
     vec4 c01 = texelFetch(u_tex, ivec2(u0, v1), 0);
     vec4 c11 = texelFetch(u_tex, ivec2(u1, v1), 0);
     return mix(mix(c00, c10, f.x), mix(c01, c11, f.x), f.y);
+}
+
+vec4 sample_n64_tex(vec2 uv_nat) {
+    int tw = u_tex_info.x;
+    int th = u_tex_info.y;
+    int sc = max(1, u_tex_info.z);
+    vec2 uv = uv_nat * float(sc);
+    if (u_tex_info.w == 0) {
+        int ui = wrap_hd(int(floor(uv.x)), tw, u_wrap.x, u_wrap.z, sc);
+        int vi = wrap_hd(int(floor(uv.y)), th, u_wrap.y, u_wrap.w, sc);
+        return texelFetch(u_tex, ivec2(ui, vi), 0);
+    }
+    // Lightweight anisotropic-style supersampling when minifying steeply angled roads at high speed
+    vec2 dx = dFdx(uv);
+    vec2 dy = dFdy(uv);
+    float footprint = max(length(dx), length(dy));
+    if (footprint > 1.75 && u_flags2.w == 0) {
+        vec2 o1 = clamp(dx * 0.25, vec2(-2.0), vec2(2.0));
+        vec2 o2 = clamp(dy * 0.25, vec2(-2.0), vec2(2.0));
+        vec4 s0 = sample_bilinear_at(uv - o1 - o2, tw, th, sc);
+        vec4 s1 = sample_bilinear_at(uv + o1 - o2, tw, th, sc);
+        vec4 s2 = sample_bilinear_at(uv - o1 + o2, tw, th, sc);
+        vec4 s3 = sample_bilinear_at(uv + o1 + o2, tw, th, sc);
+        return (s0 + s1 + s2 + s3) * 0.25;
+    }
+    return sample_bilinear_at(uv, tw, th, sc);
 }
 
 vec3 eval_cc_rgb(int sel, bool is_c, vec4 comb, vec4 tex, vec4 shade) {

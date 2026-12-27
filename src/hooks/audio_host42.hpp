@@ -349,9 +349,12 @@ extern "C" void stage92b_pump(uint8_t* rdram,recomp_context* ctx){
     }
     unsigned queued=stage94_queue();
     if(stage92b_started && queued==0)++stage92b_underruns;
-    // Backpressure: keep 3 audio packets (~113 ms) buffered to eliminate menu-switch micro-stutters
-    // without altering synthesis cadence or playback pitch.
-    for(unsigned k=0;k<3 && queued<3*stage92b_bytes;++k){
+    // Backpressure: keep 3 packets (~113 ms) buffered during racing and 6 packets (~226 ms) during
+    // menus/Top 10 so durable EEPROM/Controller Pak flushes never cause an audio gap.
+    extern volatile uint32_t g_active_overlay_seg;
+    const bool in_race = (g_active_overlay_seg == 2u);
+    const unsigned target_packets = in_race ? 3u : 6u;
+    for(unsigned k=0;k<4 && queued<target_packets*stage92b_bytes;++k){
         const uint32_t sp=(uint32_t)ctx->r29;
         if((sp&7u)||sp<0x8013c400u||sp>0x8013c900u){std::fprintf(stderr,"[Stage92B Stack] frame=%u sp=%08x\n",stage92b_frames,sp);stage92b_stop("live stack outside recovered guard range");}
         const uint32_t mgr=(uint32_t)MEM_W(0,0x8013ad40u),cmd=(uint32_t)MEM_W(0,0x80149350u),desc=(uint32_t)MEM_W(0,0x80149358u);
