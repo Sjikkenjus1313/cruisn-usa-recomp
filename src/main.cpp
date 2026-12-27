@@ -1075,7 +1075,10 @@ static void emit_gpu_tri(const RspVtx& v0, const RspVtx& v1, const RspVtx& v2, i
     else if (tile.shiftt > 10) shift_t = (float)(1 << (16 - tile.shiftt));
 
     glr::DrawCmd cmd{};
-    cmd.mvp_idx = use_3d_mvp ? v0.mvp_idx : -1;
+    const bool use_clip_4d = (!use_3d_mvp) && (v0.w > 0.05f && v1.w > 0.05f && v2.w > 0.05f);
+    cmd.mvp_idx = use_3d_mvp ? v0.mvp_idx : (use_clip_4d ? -2 : -1);
+    cmd.vp_tx = g_vp_trans[0]; cmd.vp_ty = g_vp_trans[1];
+    cmd.vp_sx = g_vp_scale[0]; cmd.vp_sy = g_vp_scale[1];
 
     bool is_persp = false;
     if (use_3d_mvp && v0.mvp_idx >= 0 && v0.mvp_idx < (int32_t)glr::g_bridge.working->mvps.size()) {
@@ -1095,7 +1098,14 @@ static void emit_gpu_tri(const RspVtx& v0, const RspVtx& v1, const RspVtx& v2, i
         cmd.space_mode = (mn_x <= 16.0f && mx_x >= 304.0f) ? glr::SPACE_2D_FILL : glr::SPACE_2D_HUD;
     }
 
-    if (g_cc_uses_tex || copy_mode) {
+    const bool any_cc_tex = g_cc_uses_tex || copy_mode
+        || (g_cc_Aa0 == 1 || g_cc_Aa0 == 2 || g_cc_Ab0 == 1 || g_cc_Ab0 == 2 || g_cc_Ac0 == 1 || g_cc_Ac0 == 2 || g_cc_Ad0 == 1 || g_cc_Ad0 == 2)
+        || (two_cycle && (g_cc_a1 == 1 || g_cc_a1 == 2 || g_cc_b1 == 1 || g_cc_b1 == 2 ||
+                          g_cc_c1 == 1 || g_cc_c1 == 2 || g_cc_c1 == 8 || g_cc_c1 == 9 ||
+                          g_cc_d1 == 1 || g_cc_d1 == 2 ||
+                          g_cc_Aa1 == 1 || g_cc_Aa1 == 2 || g_cc_Ab1 == 1 || g_cc_Ab1 == 2 ||
+                          g_cc_Ac1 == 1 || g_cc_Ac1 == 2 || g_cc_Ad1 == 1 || g_cc_Ad1 == 2));
+    if (any_cc_tex) {
         int tw = (tile.lrs >= tile.uls) ? (((tile.lrs - tile.uls) >> 2) + 1) : ((tile.masks > 0) ? (1 << tile.masks) : 32);
         int th = (tile.lrt >= tile.ult) ? (((tile.lrt - tile.ult) >> 2) + 1) : ((tile.maskt > 0) ? (1 << tile.maskt) : 32);
         if (tw <= 0) tw = (tile.masks > 0) ? (1 << tile.masks) : 32;
@@ -1110,6 +1120,10 @@ static void emit_gpu_tri(const RspVtx& v0, const RspVtx& v1, const RspVtx& v2, i
         cmd.tex_h = ctex.h;
         cmd.tex_scale = ctex.scale;
         cmd.use_tex = 1;
+        if (use_3d_mvp && v0.mvp_idx >= 0 && v0.mvp_idx < (int32_t)glr::g_bridge.working->mvps.size()) {
+            auto& me_ref = glr::g_bridge.working->mvps[(size_t)v0.mvp_idx];
+            if (me_ref.tex_hash == 0) me_ref.tex_hash = ctex.hash;
+        }
     }
 
     cmd.cms = tile.cms; cmd.cmt = tile.cmt; cmd.masks = tile.masks; cmd.maskt = tile.maskt;
@@ -1145,6 +1159,8 @@ static void emit_gpu_tri(const RspVtx& v0, const RspVtx& v1, const RspVtx& v2, i
         glr::GlVertex gv{};
         if (use_3d_mvp) {
             gv.x = v.ox; gv.y = v.oy; gv.z = v.oz; gv.w = 1.0f;
+        } else if (use_clip_4d) {
+            gv.x = v.x; gv.y = v.y; gv.z = v.z; gv.w = v.w;
         } else {
             gv.x = v.sx; gv.y = v.sy; gv.z = v.sz; gv.w = 1.0f;
         }
@@ -1791,9 +1807,11 @@ static void execute_fast3d_dl(uint8_t* rdram, uint32_t dl_vram, int depth) {
             uint32_t addr = resolve_rsp_addr(w1);
 
             glr::MvpEntry me{};
+            std::memcpy(me.model, g_model_mtx, sizeof(me.model));
+            std::memcpy(me.proj, g_proj_mtx, sizeof(me.proj));
             std::memcpy(me.mvp, g_mvp_mtx, sizeof(me.mvp));
             // Use slot-invariant vertex buffer address (+ count) so triple-buffered DLs match across frames!
-            me.base_key = (uint64_t(addr) << 8) | uint64_t(n & 0xFF);
+            me.vtx_key = (uint64_t(addr) << 8) | uint64_t(n & 0xFF);
             me.is_perspective = g_is_perspective_proj;
             me.vp_tx = g_vp_trans[0]; me.vp_ty = g_vp_trans[1];
             me.vp_sx = g_vp_scale[0]; me.vp_sy = g_vp_scale[1];

@@ -8,7 +8,6 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
-#include <condition_variable>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -16,6 +15,10 @@
 #include <mutex>
 #include <unordered_map>
 #include <vector>
+
+#ifndef GL_DEPTH_CLAMP
+#define GL_DEPTH_CLAMP 0x864F
+#endif
 
 namespace glr {
 
@@ -136,9 +139,13 @@ struct GlVertex {
 };
 
 struct MvpEntry {
-    float mvp[16];       // Row-major 4x4 N64 g_mvp_mtx
-    float prev_mvp[16];  // Matched previous-frame MVP for smooth 60 FPS interpolation
-    uint64_t base_key = 0;
+    float model[16];     // Row-major 4x4 camera-space ModelView matrix
+    float proj[16];      // Row-major 4x4 Projection matrix
+    float mvp[16];       // Row-major 4x4 model * proj
+    float prev_model[16];
+    float prev_proj[16];
+    uint64_t vtx_key = 0;   // Slot-invariant vertex buffer addr + count
+    uint64_t tex_hash = 0;  // First texture drawn with this MVP (prevents cross-object matching!)
     bool is_perspective = false;
     float vp_tx = 160.0f, vp_ty = 120.0f, vp_sx = 160.0f, vp_sy = 120.0f;
     float fog_mul = 0.0f, fog_off = 0.0f;
@@ -149,12 +156,13 @@ struct MvpEntry {
 struct DrawCmd {
     uint32_t first_vtx = 0;
     uint32_t vtx_count = 0;
-    int32_t mvp_idx = -1;
+    int32_t mvp_idx = -1;     // >=0: object-space + MVP; -2: pre-transformed 4D clip-space; -1: 2D screen-space
     uint8_t space_mode = SPACE_2D_FILL;
     uint64_t tex_hash = 0;
     int tex_w = 0, tex_h = 0, tex_scale = 1;
     uint8_t cms = 0, cmt = 0, masks = 0, maskt = 0;
     int sc_ulx = 0, sc_uly = 0, sc_lrx = 320, sc_lry = 240;
+    float vp_tx = 160.0f, vp_ty = 120.0f, vp_sx = 160.0f, vp_sy = 120.0f;
 
     uint8_t cc_a0 = 0, cc_b0 = 0, cc_c0 = 0, cc_d0 = 0;
     uint8_t cc_Aa0 = 0, cc_Ab0 = 0, cc_Ac0 = 0, cc_Ad0 = 0;
@@ -166,7 +174,7 @@ struct DrawCmd {
     float fog[4] = {0.7f, 0.55f, 0.47f, 1.0f};
 
     uint8_t two_cycle = 0, copy_mode = 0, fog_enabled = 0, use_tex = 0;
-    uint8_t z_cmp = 0, z_upd = 0, zmode = 0, cull_mode = 0;  // zmode: 0=OPA, 1=INTER, 2=XLU, 3=DEC
+    uint8_t z_cmp = 0, z_upd = 0, zmode = 0, cull_mode = 0;
     uint8_t alpha_cutout = 0, alpha_cvg_sel = 0, cvg_x_alpha = 0, is_xlu_blend = 0;
     uint8_t is_fillrect = 0;
     uint8_t is_texrect = 0;
@@ -193,18 +201,20 @@ struct DrawCmd {
 struct SceneFrame {
     bool is_legacy = false;
     bool is_racing = false;
-    bool interp_ready = false;  // True only when this frame smoothly matches the prior frame
+    bool interp_ready = false;
     uint32_t overlay_seg = 3;
+    uint32_t tex_gen = 1;
     std::vector<GlVertex> verts;
     std::vector<MvpEntry> mvps;
     std::vector<DrawCmd> cmds;
     std::vector<uint32_t> legacy_rgba;
 
-    void clear_scene(uint32_t seg) {
+    void clear_scene(uint32_t seg, uint32_t gen) {
         is_legacy = false;
         is_racing = (seg == 2);
         interp_ready = false;
         overlay_seg = seg;
+        tex_gen = gen;
         verts.clear();
         mvps.clear();
         cmds.clear();
@@ -238,26 +248,22 @@ struct SceneFrame {
 };
 
 // ============================================================================
-// Zero-Copy Frame Bridge + Smooth 60 FPS Matrix Matcher
+// Zero-Copy Frame Bridge + Strict Camera-Space 60 FPS Matrix Matcher
 // ============================================================================
 struct FrameBridge {
     using Clock = std::chrono::steady_clock;
 
-    // EmuThread-owned working buffer
     std::shared_ptr<SceneFrame> working = std::make_shared<SceneFrame>();
     bool drew_this_frame = false;
     bool frame_has_3d_persp = false;
 
-    // Previous frame's MVPs (for smooth 60 FPS nearest-neighbor transform matching)
     std::vector<MvpEntry> prev_mvps;
     uint32_t prev_overlay_seg = 3;
 
-    // Zero-copy published frame pointer (O(1) swap under mutex!)
     std::mutex mtx;
     std::shared_ptr<const SceneFrame> published;
     uint64_t serial = 0;
 
-    // Pause-screen 320x240 RGBA5551 readback (ONLY triggered on Start press - zero per-frame stall!)
     std::atomic<bool> pause_snap_wanted{false};
     std::mutex snap_mtx;
     std::vector<uint16_t> snap_5551;
@@ -267,20 +273,65 @@ struct FrameBridge {
         if (!working || working.use_count() > 1) {
             working = std::make_shared<SceneFrame>();
         }
-        working->clear_scene(overlay_seg);
+        working->clear_scene(overlay_seg, hd::g_tex_cache.tex_gen);
         drew_this_frame = true;
         frame_has_3d_persp = false;
     }
 
-    static float matrix_rel_diff(const float a[16], const float b[16]) {
-        if ((a[15] > 1.0f && b[15] < -1.0f) || (a[15] < -1.0f && b[15] > 1.0f)) return 100.0f;
-        float diff = 0.0f;
-        float mag = 1.0f;
-        for (int i = 0; i < 16; ++i) {
-            diff += std::fabs(a[i] - b[i]);
-            mag += std::fabs(b[i]);
+    static inline void mul4x4(float out[16], const float a[16], const float b[16]) {
+        for (int r = 0; r < 4; ++r) {
+            for (int c = 0; c < 4; ++c) {
+                out[r * 4 + c] = a[r * 4 + 0] * b[0 * 4 + c]
+                               + a[r * 4 + 1] * b[1 * 4 + c]
+                               + a[r * 4 + 2] * b[2 * 4 + c]
+                               + a[r * 4 + 3] * b[3 * 4 + c];
+            }
         }
-        return diff / mag;
+    }
+
+    // Strict camera-space continuity check:
+    // Ensures an object ONLY interpolates with its true self from 33ms ago,
+    // NEVER matching a left-side tree/sign with a right-side tree/sign!
+    static float camera_space_cost(const MvpEntry& prev, const MvpEntry& curr) {
+        if (prev.tex_hash != curr.tex_hash) return 1e9f;
+
+        // 1. Check upper 3x3 orientation/scale continuity (must not flip or jump > 0.12)
+        float max_rot_diff = 0.0f;
+        float basis_scale = 0.001f;
+        for (int r = 0; r < 3; ++r) {
+            for (int c = 0; c < 3; ++c) {
+                float p = prev.model[r * 4 + c];
+                float m = curr.model[r * 4 + c];
+                basis_scale = std::max(basis_scale, std::fabs(m));
+                max_rot_diff = std::max(max_rot_diff, std::fabs(p - m));
+            }
+        }
+        if (max_rot_diff > basis_scale * 0.12f) return 1e9f;
+
+        // 2. Check projection continuity
+        for (int i = 0; i < 16; ++i) {
+            if (std::fabs(prev.proj[i] - curr.proj[i]) > std::max(0.15f, std::fabs(curr.proj[i]) * 0.12f)) {
+                return 1e9f;
+            }
+        }
+
+        // 3. Check camera-space translation (row 3: x=lateral, y=height, z=depth)
+        float px = prev.model[12], py = prev.model[13], pz = prev.model[14];
+        float cx = curr.model[12], cy = curr.model[13], cz = curr.model[14];
+
+        // NEVER match objects on opposite sides of the road (prevents trees/signs flying across road!)
+        if (std::fabs(px) > 250.0f && std::fabs(cx) > 250.0f && (px * cx) < 0.0f) return 1e9f;
+
+        float dx = std::fabs(cx - px);
+        float dy = std::fabs(cy - py);
+        float dz = std::fabs(cz - pz);
+
+        // Normalize displacement against object depth so nearby cars/trees require tight lateral accuracy
+        float dist = std::max(400.0f, std::fabs(cz));
+        if (dx > dist * 0.18f || dy > dist * 0.18f || dz > std::max(1800.0f, dist * 0.30f)) {
+            return 1e9f;
+        }
+        return (dx * 2.5f + dy * 2.5f + dz) / dist + (max_rot_diff / basis_scale);
     }
 
     void match_mvps_for_interp() {
@@ -288,18 +339,20 @@ struct FrameBridge {
         working->interp_ready = false;
         if (working->overlay_seg != prev_overlay_seg || !working->is_racing || prev_mvps.empty()) {
             for (auto& m : mvps) {
-                std::memcpy(m.prev_mvp, m.mvp, sizeof(m.mvp));
+                std::memcpy(m.prev_model, m.model, sizeof(m.model));
+                std::memcpy(m.prev_proj, m.proj, sizeof(m.proj));
                 m.has_interp = false;
             }
             return;
         }
 
-        // Group previous frame's 3D MVPs by vertex-buffer address (slot-invariant across triple-buffered DLs!)
+        // Group previous frame's 3D MVPs by (vtx_key ^ tex_hash) for exact same-object matching
         std::unordered_map<uint64_t, std::vector<size_t>> by_key;
         by_key.reserve(prev_mvps.size());
         for (size_t i = 0; i < prev_mvps.size(); ++i) {
-            if (prev_mvps[i].is_perspective && prev_mvps[i].base_key != 0) {
-                by_key[prev_mvps[i].base_key].push_back(i);
+            if (prev_mvps[i].is_perspective && prev_mvps[i].vtx_key != 0) {
+                uint64_t k = prev_mvps[i].vtx_key ^ (prev_mvps[i].tex_hash * 0x9E3779B97F4A7C15ull);
+                by_key[k].push_back(i);
             }
         }
         std::vector<uint8_t> used(prev_mvps.size(), 0);
@@ -307,38 +360,42 @@ struct FrameBridge {
         size_t total_persp = 0;
         size_t matched_persp = 0;
         for (auto& m : mvps) {
-            std::memcpy(m.prev_mvp, m.mvp, sizeof(m.mvp));
+            std::memcpy(m.prev_model, m.model, sizeof(m.model));
+            std::memcpy(m.prev_proj, m.proj, sizeof(m.proj));
             m.has_interp = false;
-            if (!m.is_perspective || m.base_key == 0) continue;
+            if (!m.is_perspective || m.vtx_key == 0) continue;
             ++total_persp;
 
-            auto it = by_key.find(m.base_key);
+            uint64_t k = m.vtx_key ^ (m.tex_hash * 0x9E3779B97F4A7C15ull);
+            auto it = by_key.find(k);
             if (it == by_key.end()) continue;
 
             size_t best_idx = SIZE_MAX;
-            float best_err = 0.40f;
+            float best_cost = 0.45f;
             for (size_t cand : it->second) {
                 if (used[cand]) continue;
-                float err = matrix_rel_diff(prev_mvps[cand].mvp, m.mvp);
-                if (err < best_err) {
-                    best_err = err;
+                float cost = camera_space_cost(prev_mvps[cand], m);
+                if (cost < best_cost) {
+                    best_cost = cost;
                     best_idx = cand;
                 }
             }
             if (best_idx != SIZE_MAX) {
                 used[best_idx] = 1;
-                std::memcpy(m.prev_mvp, prev_mvps[best_idx].mvp, sizeof(m.mvp));
+                std::memcpy(m.prev_model, prev_mvps[best_idx].model, sizeof(m.model));
+                std::memcpy(m.prev_proj, prev_mvps[best_idx].proj, sizeof(m.proj));
                 m.has_interp = true;
                 ++matched_persp;
             }
         }
 
-        // Only interpolate when the majority of the 3D scene matched continuously (prevents half-interp flicker on cuts!)
-        if (total_persp > 0 && matched_persp * 2 >= total_persp) {
+        // Only interpolate when >= 65% of the 3D scene matched strictly (prevents half-interp flicker!)
+        if (total_persp > 0 && matched_persp * 100 >= total_persp * 65) {
             working->interp_ready = true;
         } else {
             for (auto& m : mvps) {
-                std::memcpy(m.prev_mvp, m.mvp, sizeof(m.mvp));
+                std::memcpy(m.prev_model, m.model, sizeof(m.model));
+                std::memcpy(m.prev_proj, m.proj, sizeof(m.proj));
                 m.has_interp = false;
             }
         }
@@ -364,6 +421,7 @@ struct FrameBridge {
         auto f = std::make_shared<SceneFrame>();
         f->is_legacy = true;
         f->is_racing = false;
+        f->tex_gen = hd::g_tex_cache.tex_gen;
         f->legacy_rgba.resize(320 * 240);
         for (int i = 0; i < 320 * 240; ++i) {
             uint16_t px = fb320[i];
@@ -430,10 +488,13 @@ class Renderer {
     GLuint legacy_tex = 0;
     GLuint white_tex = 0;
 
-    std::unordered_map<uint64_t, GLuint> gpu_textures;
+    struct GpuTexEntry {
+        GLuint id = 0;
+        uint32_t gen = 0;
+    };
+    std::unordered_map<uint64_t, GpuTexEntry> gpu_textures;
 
-    // Scene shader uniform locations
-    GLint loc_is_3d = -1, loc_mvp = -1, loc_vp_xy = -1, loc_z_enabled = -1;
+    GLint loc_xform_mode = -1, loc_mvp = -1, loc_vp_xy = -1, loc_z_enabled = -1;
     GLint loc_x_scale = -1, loc_fog_vtx = -1, loc_fog_params = -1;
     GLint loc_tex = -1, loc_tex_info = -1, loc_wrap = -1;
     GLint loc_cc0_rgb = -1, loc_cc0_a = -1, loc_cc1_rgb = -1, loc_cc1_a = -1;
@@ -532,7 +593,7 @@ layout(location = 0) in vec4 a_pos;
 layout(location = 1) in vec2 a_uv;
 layout(location = 2) in vec4 a_col;
 
-uniform int u_is_3d;
+uniform int u_xform_mode;  // 0 = 2D screen, 1 = 3D object*MVP, 2 = 3D pre-transformed 4D clip-space
 uniform mat4 u_mvp;
 uniform vec4 u_vp_xy;      // (vp_tx, vp_ty, vp_sx, vp_sy)
 uniform int u_z_enabled;
@@ -546,26 +607,26 @@ out vec4 v_col;
 void main() {
     v_uv = a_uv;
     v_col = a_col;
-    if (u_is_3d != 0) {
-        vec4 clip = a_pos.x * u_mvp[0] + a_pos.y * u_mvp[1] + a_pos.z * u_mvp[2] + u_mvp[3];
+    if (u_xform_mode == 1 || u_xform_mode == 2) {
+        vec4 clip = (u_xform_mode == 1)
+            ? (a_pos.x * u_mvp[0] + a_pos.y * u_mvp[1] + a_pos.z * u_mvp[2] + u_mvp[3])
+            : a_pos;
         float nx_scale = u_vp_xy.z / 160.0;
         float nx_bias  = (u_vp_xy.x - 160.0) / 160.0;
         float ny_scale = u_vp_xy.w / 120.0;
         float ny_bias  = (120.0 - u_vp_xy.y) / 120.0;
         float ox = (nx_scale * clip.x + nx_bias * clip.w) * u_x_scale;
         float oy = (ny_scale * clip.y + ny_bias * clip.w);
-        // Full 24-bit OpenGL clip-space depth when depth test/update is active; 0.0 for 2D ortho passes!
         float oz = (u_z_enabled != 0) ? clip.z : 0.0;
         gl_Position = vec4(ox, oy, oz, clip.w);
-        if (u_fog_vtx != 0) {
+        if (u_xform_mode == 1 && u_fog_vtx != 0) {
             float ndc_z = (clip.w > 0.01) ? (clip.z / clip.w) : 1.0;
             v_col.a = clamp((ndc_z * u_fog_params.x + u_fog_params.y) / 255.0, 0.0, 1.0);
         }
     } else {
         float nx = ((a_pos.x - 160.0) / 160.0) * u_x_scale;
         float ny = (120.0 - a_pos.y) / 120.0;
-        float nz = (u_z_enabled != 0) ? clamp(a_pos.z / 127.75 - 1.0, -1.0, 1.0) : 0.0;
-        gl_Position = vec4(nx, ny, nz, 1.0);
+        gl_Position = vec4(nx, ny, 0.0, 1.0);
     }
 }
 )GLSL";
@@ -731,7 +792,6 @@ void main() {
         out_a = 1.0;
     }
 
-    // Crisp alpha-cutout discard prevents transparent bilinear edges on trees/signs from writing fake depth!
     float alpha_thresh = (u_flags1.x != 0 && u_flags1.w == 0) ? 0.5 : (16.0 / 255.0);
     if (out_a <= alpha_thresh) discard;
     if (out_a >= 250.0 / 255.0) out_a = 1.0;
@@ -788,7 +848,7 @@ void main() {
         blit_prog = link_program(kBlitVS, kBlitFS);
         if (!scene_prog || !ui_prog || !blit_prog) return false;
 
-        loc_is_3d = fn::GetUniformLocation(scene_prog, "u_is_3d");
+        loc_xform_mode = fn::GetUniformLocation(scene_prog, "u_xform_mode");
         loc_mvp = fn::GetUniformLocation(scene_prog, "u_mvp");
         loc_vp_xy = fn::GetUniformLocation(scene_prog, "u_vp_xy");
         loc_z_enabled = fn::GetUniformLocation(scene_prog, "u_z_enabled");
@@ -879,24 +939,18 @@ void main() {
         return true;
     }
 
-    void sync_textures() {
-        bool reset_gpu = false;
+    void sync_textures(uint32_t active_gen) {
         std::vector<hd::PendingTexUpload> uploads;
-        hd::g_tex_cache.drain_uploads(reset_gpu, uploads);
-        if (reset_gpu) {
-            for (auto& kv : gpu_textures) {
-                glDeleteTextures(1, &kv.second);
-            }
-            gpu_textures.clear();
-        }
+        hd::g_tex_cache.drain_uploads(uploads);
         for (const auto& up : uploads) {
             GLuint tex = 0;
             auto it = gpu_textures.find(up.hash);
             if (it != gpu_textures.end()) {
-                tex = it->second;
+                tex = it->second.id;
+                it->second.gen = up.gen;
             } else {
                 glGenTextures(1, &tex);
-                gpu_textures.emplace(up.hash, tex);
+                gpu_textures.emplace(up.hash, GpuTexEntry{tex, up.gen});
             }
             glBindTexture(GL_TEXTURE_2D, tex);
             glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
@@ -905,12 +959,23 @@ void main() {
             glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
             glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, up.w, up.h, 0, GL_RGBA, GL_UNSIGNED_BYTE, up.pixels.data());
         }
+        // Safely garbage-collect ONLY textures from strictly older generations after active_frame moved on!
+        if (active_gen > 1 && gpu_textures.size() > 4096) {
+            for (auto it = gpu_textures.begin(); it != gpu_textures.end(); ) {
+                if (it->second.gen < active_gen) {
+                    glDeleteTextures(1, &it->second.id);
+                    it = gpu_textures.erase(it);
+                } else {
+                    ++it;
+                }
+            }
+        }
     }
 
     void render_frame(const SceneFrame& frame, float interp_t, int win_w, int win_h,
                       const qol::Settings& cfg, bool capture_pause_snap,
                       int& out_fb_w, int& out_fb_h) {
-        sync_textures();
+        sync_textures(frame.tex_gen);
 
         int rw = 1280, rh = 720;
         cfg.resolve_render_size(win_w, win_h, rw, rh);
@@ -965,6 +1030,8 @@ void main() {
             glEnable(GL_BLEND);
             glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
             glEnable(GL_SCISSOR_TEST);
+            // Match N64 RDP: clamp depth instead of chopping near/far Z triangles into holes!
+            glEnable(GL_DEPTH_CLAMP);
 
             const int bilinear = (cfg.tex_filter == qol::FILTER_BILINEAR) ? 1 : 0;
             const float ox = is_wide ? (static_cast<float>(rw) - static_cast<float>(rh) * (4.0f / 3.0f)) * 0.5f : 0.0f;
@@ -991,8 +1058,6 @@ void main() {
                 if (sx1 <= sx0 || sy1 <= sy0) continue;
                 glScissor(sx0, rh - sy1, sx1 - sx0, sy1 - sy0);
 
-                // EXACT N64 RDP depth state!
-                // Note: in OpenGL, GL_DEPTH_TEST must be enabled with GL_ALWAYS to write depth when z_upd && !z_cmp!
                 const bool z_active = (cmd.z_cmp != 0) || (cmd.z_upd != 0);
                 if (z_active) {
                     glEnable(GL_DEPTH_TEST);
@@ -1002,7 +1067,6 @@ void main() {
                 }
                 glDepthMask(cmd.z_upd ? GL_TRUE : GL_FALSE);
 
-                // Eliminate Z-fighting/flicker on N64 decal polygons (zmode == 3: road lines, skid marks, shadows!)
                 if (cmd.zmode == 3) {
                     glEnable(GL_POLYGON_OFFSET_FILL);
                     glPolygonOffset(-2.0f, -2.0f);
@@ -1032,19 +1096,26 @@ void main() {
                     float mat[16];
                     if (allow_interp && m.has_interp) {
                         const float omt = 1.0f - interp_t;
+                        float im[16], ip[16];
                         for (int k = 0; k < 16; ++k) {
-                            mat[k] = m.prev_mvp[k] * omt + m.mvp[k] * interp_t;
+                            im[k] = m.prev_model[k] * omt + m.model[k] * interp_t;
+                            ip[k] = m.prev_proj[k]  * omt + m.proj[k]  * interp_t;
                         }
+                        FrameBridge::mul4x4(mat, im, ip);
                     } else {
                         std::memcpy(mat, m.mvp, sizeof(mat));
                     }
-                    fn::Uniform1i(loc_is_3d, 1);
+                    fn::Uniform1i(loc_xform_mode, 1);
                     fn::UniformMatrix4fv(loc_mvp, 1, GL_FALSE, mat);
                     fn::Uniform4f(loc_vp_xy, m.vp_tx, m.vp_ty, m.vp_sx, m.vp_sy);
                     fn::Uniform1i(loc_fog_vtx, m.fog_vtx ? 1 : 0);
                     fn::Uniform2f(loc_fog_params, m.fog_mul, m.fog_off);
+                } else if (cmd.mvp_idx == -2) {
+                    fn::Uniform1i(loc_xform_mode, 2);
+                    fn::Uniform4f(loc_vp_xy, cmd.vp_tx, cmd.vp_ty, cmd.vp_sx, cmd.vp_sy);
+                    fn::Uniform1i(loc_fog_vtx, 0);
                 } else {
-                    fn::Uniform1i(loc_is_3d, 0);
+                    fn::Uniform1i(loc_xform_mode, 0);
                     fn::Uniform1i(loc_fog_vtx, 0);
                 }
 
@@ -1053,7 +1124,7 @@ void main() {
                 if (cmd.use_tex && cmd.tex_hash != 0) {
                     auto it = gpu_textures.find(cmd.tex_hash);
                     if (it != gpu_textures.end()) {
-                        bound_tex = it->second;
+                        bound_tex = it->second.id;
                         tw = cmd.tex_w;
                         th = cmd.tex_h;
                         tsc = cmd.tex_scale;
@@ -1076,6 +1147,7 @@ void main() {
 
                 glDrawArrays(GL_TRIANGLES, static_cast<GLint>(cmd.first_vtx), static_cast<GLsizei>(cmd.vtx_count));
             }
+            glDisable(GL_DEPTH_CLAMP);
             glDisable(GL_POLYGON_OFFSET_FILL);
             glDisable(GL_SCISSOR_TEST);
             glDisable(GL_CULL_FACE);
@@ -1083,7 +1155,6 @@ void main() {
             fn::BindVertexArray(0);
         }
 
-        // ONLY read back 320x240 pause snapshot when Start is pressed (zero per-frame GPU stall!)
         if (capture_pause_snap && frame.is_racing && !frame.is_legacy) {
             int cx0 = is_wide ? static_cast<int>((rw - rh * (4.0f / 3.0f)) * 0.5f) : 0;
             int cx1 = rw - cx0;
@@ -1149,7 +1220,7 @@ void main() {
     }
 
     void shutdown() {
-        for (auto& kv : gpu_textures) glDeleteTextures(1, &kv.second);
+        for (auto& kv : gpu_textures) glDeleteTextures(1, &kv.second.id);
         gpu_textures.clear();
         if (scene_fbo) {
             fn::DeleteFramebuffers(1, &scene_fbo);
