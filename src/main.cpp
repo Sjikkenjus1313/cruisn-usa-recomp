@@ -1120,6 +1120,7 @@ static void emit_gpu_tri(const RspVtx& v0, const RspVtx& v1, const RspVtx& v2, i
         cmd.tex_h = ctex.h;
         cmd.tex_scale = ctex.scale;
         cmd.use_tex = 1;
+        cmd.is_cutout = ctex.is_cutout ? 1 : 0;
         if (use_3d_mvp && v0.mvp_idx >= 0 && v0.mvp_idx < (int32_t)glr::g_bridge.working->mvps.size()) {
             auto& me_ref = glr::g_bridge.working->mvps[(size_t)v0.mvp_idx];
             if (me_ref.tex_hash == 0) me_ref.tex_hash = ctex.hash;
@@ -1462,6 +1463,7 @@ static void draw_texrect(int ulx_fp, int uly_fp, int lrx_fp, int lry_fp, int til
     cmd.tex_h = ctex.h;
     cmd.tex_scale = ctex.scale;
     cmd.use_tex = 1;
+    cmd.is_cutout = ctex.is_cutout ? 1 : 0;
     cmd.cms = tile.cms; cmd.cmt = tile.cmt; cmd.masks = tile.masks; cmd.maskt = tile.maskt;
     cmd.sc_ulx = g_scissor_ulx; cmd.sc_uly = g_scissor_uly;
     cmd.sc_lrx = g_scissor_lrx; cmd.sc_lry = g_scissor_lry;
@@ -1819,12 +1821,21 @@ static void execute_fast3d_dl(uint8_t* rdram, uint32_t dl_vram, int depth) {
             me.fog_vtx = ((g_geometry_mode & 0x00010000u) != 0 && g_fog_params_set);
             int32_t cur_mvp_idx = glr::g_bridge.working->push_mvp(me);
 
+            float sum_ox = 0.0f, sum_oy = 0.0f, sum_oz = 0.0f, sum_w = 0.0f;
+            int loaded_n = 0;
+            uint64_t geom_hash = 14695981039346656037ull ^ uint64_t(n & 0xFF);
             for (int i = 0; i < n && (v0_idx + i) < 32; ++i) {
                 uint32_t va = addr + i * 16;
                 if (va + 16 > 0x00800000u) break;
-                float vx = (float)MEM_H(0, E9_BIND_AE056E11E2EC996FFA95 | va);
-                float vy = (float)MEM_H(2, E9_BIND_AE056E11E2EC996FFA95 | va);
-                float vz = (float)MEM_H(4, E9_BIND_AE056E11E2EC996FFA95 | va);
+                int16_t raw_x = MEM_H(0, E9_BIND_AE056E11E2EC996FFA95 | va);
+                int16_t raw_y = MEM_H(2, E9_BIND_AE056E11E2EC996FFA95 | va);
+                int16_t raw_z = MEM_H(4, E9_BIND_AE056E11E2EC996FFA95 | va);
+                float vx = (float)raw_x;
+                float vy = (float)raw_y;
+                float vz = (float)raw_z;
+                geom_hash = (geom_hash ^ ((uint64_t(uint16_t(raw_x)) << 32) | (uint64_t(uint16_t(raw_y)) << 16) | uint64_t(uint16_t(raw_z)))) * 1099511628211ull;
+                sum_ox += vx; sum_oy += vy; sum_oz += vz;
+                ++loaded_n;
                 int16_t raw_s = MEM_H(8,  E9_BIND_AE056E11E2EC996FFA95 | va);
                 int16_t raw_t = MEM_H(10, E9_BIND_AE056E11E2EC996FFA95 | va);
 
@@ -1832,6 +1843,7 @@ static void execute_fast3d_dl(uint8_t* rdram, uint32_t dl_vram, int depth) {
                 float cy = vx * g_mvp_mtx[0][1] + vy * g_mvp_mtx[1][1] + vz * g_mvp_mtx[2][1] + g_mvp_mtx[3][1];
                 float cz = vx * g_mvp_mtx[0][2] + vy * g_mvp_mtx[1][2] + vz * g_mvp_mtx[2][2] + g_mvp_mtx[3][2];
                 float cw = vx * g_mvp_mtx[0][3] + vy * g_mvp_mtx[1][3] + vz * g_mvp_mtx[2][3] + g_mvp_mtx[3][3];
+                sum_w += cw;
 
                 RspVtx& dst = g_rsp_vtx[v0_idx + i];
                 dst.ox = vx; dst.oy = vy; dst.oz = vz;
@@ -1881,6 +1893,18 @@ static void execute_fast3d_dl(uint8_t* rdram, uint32_t dl_vram, int depth) {
                     dst.a = (uint8_t)std::clamp(fog_val, 0, 255);
                 } else {
                     dst.a = (uint8_t)MEM_BU(15, E9_BIND_AE056E11E2EC996FFA95 | va);
+                }
+            }
+            if (loaded_n > 0 && cur_mvp_idx >= 0 && cur_mvp_idx < (int32_t)glr::g_bridge.working->mvps.size()) {
+                auto& me_out = glr::g_bridge.working->mvps[(size_t)cur_mvp_idx];
+                const float inv_n = 1.0f / (float)loaded_n;
+                const float mox = sum_ox * inv_n, moy = sum_oy * inv_n, moz = sum_oz * inv_n;
+                me_out.cam_x = mox * g_model_mtx[0][0] + moy * g_model_mtx[1][0] + moz * g_model_mtx[2][0] + g_model_mtx[3][0];
+                me_out.cam_y = mox * g_model_mtx[0][1] + moy * g_model_mtx[1][1] + moz * g_model_mtx[2][1] + g_model_mtx[3][1];
+                me_out.cam_z = mox * g_model_mtx[0][2] + moy * g_model_mtx[1][2] + moz * g_model_mtx[2][2] + g_model_mtx[3][2];
+                me_out.mean_w = sum_w * inv_n;
+                if (addr >= 0x00360000u) {
+                    me_out.vtx_key = geom_hash | 0x8000000000000000ull;
                 }
             }
             if (g_bridge_render_sample) {

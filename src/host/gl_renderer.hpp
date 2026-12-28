@@ -57,6 +57,7 @@ inline PFNGLDELETEBUFFERSPROC DeleteBuffers = nullptr;
 inline PFNGLENABLEVERTEXATTRIBARRAYPROC EnableVertexAttribArray = nullptr;
 inline PFNGLVERTEXATTRIBPOINTERPROC VertexAttribPointer = nullptr;
 inline PFNGLACTIVETEXTUREPROC ActiveTexture = nullptr;
+inline PFNGLGENERATEMIPMAPPROC GenerateMipmap = nullptr;
 inline PFNGLGENFRAMEBUFFERSPROC GenFramebuffers = nullptr;
 inline PFNGLBINDFRAMEBUFFERPROC BindFramebuffer = nullptr;
 inline PFNGLFRAMEBUFFERTEXTURE2DPROC FramebufferTexture2D = nullptr;
@@ -108,6 +109,7 @@ inline bool load_all() {
     ok &= load_one(EnableVertexAttribArray, "glEnableVertexAttribArray");
     ok &= load_one(VertexAttribPointer, "glVertexAttribPointer");
     ok &= load_one(ActiveTexture, "glActiveTexture");
+    load_one(GenerateMipmap, "glGenerateMipmap");  // Optional-safe (always present in GL 3.3 Core)
     ok &= load_one(GenFramebuffers, "glGenFramebuffers");
     ok &= load_one(BindFramebuffer, "glBindFramebuffer");
     ok &= load_one(FramebufferTexture2D, "glFramebufferTexture2D");
@@ -144,8 +146,12 @@ struct MvpEntry {
     float mvp[16];       // Row-major 4x4 model * proj
     float prev_model[16];
     float prev_proj[16];
-    uint64_t vtx_key = 0;   // Slot-invariant vertex buffer addr + count
+    uint64_t vtx_key = 0;   // Slot-invariant vertex buffer key (static addr OR geometry hash)
     uint64_t tex_hash = 0;  // First texture drawn with this MVP (prevents cross-object matching!)
+    float cam_x = 0.0f, cam_y = 0.0f, cam_z = 0.0f;  // True 3D camera-space centroid of vertices
+    float mean_w = 0.0f;                              // Mean clip W (true distance from camera)
+    float prev_fade = 1.0f;  // Smooth temporal horizon fade-in (previous N64 frame)
+    float fade = 1.0f;       // Smooth temporal horizon fade-in (current N64 frame)
     bool is_perspective = false;
     float vp_tx = 160.0f, vp_ty = 120.0f, vp_sx = 160.0f, vp_sy = 120.0f;
     float fog_mul = 0.0f, fog_off = 0.0f;
@@ -178,10 +184,11 @@ struct DrawCmd {
     uint8_t alpha_cutout = 0, alpha_cvg_sel = 0, cvg_x_alpha = 0, is_xlu_blend = 0;
     uint8_t is_fillrect = 0;
     uint8_t is_texrect = 0;
+    uint8_t is_cutout = 0;
 
     bool can_merge(const DrawCmd& o) const {
         if (mvp_idx != o.mvp_idx || space_mode != o.space_mode || tex_hash != o.tex_hash) return false;
-        if (is_fillrect != o.is_fillrect || is_texrect != o.is_texrect) return false;
+        if (is_fillrect != o.is_fillrect || is_texrect != o.is_texrect || is_cutout != o.is_cutout) return false;
         if (sc_ulx != o.sc_ulx || sc_uly != o.sc_uly || sc_lrx != o.sc_lrx || sc_lry != o.sc_lry) return false;
         if (cms != o.cms || cmt != o.cmt || masks != o.masks || maskt != o.maskt) return false;
         if (two_cycle != o.two_cycle || copy_mode != o.copy_mode || fog_enabled != o.fog_enabled || use_tex != o.use_tex) return false;
@@ -248,7 +255,7 @@ struct SceneFrame {
 };
 
 // ============================================================================
-// Zero-Copy Frame Bridge + Strict Camera-Space 60 FPS Matrix Matcher
+// Zero-Copy Frame Bridge + Global Best-Pair 60 FPS Matcher & Smooth Pop-In
 // ============================================================================
 struct FrameBridge {
     using Clock = std::chrono::steady_clock;
@@ -289,13 +296,12 @@ struct FrameBridge {
         }
     }
 
-    // Strict camera-space continuity check:
-    // Ensures an object ONLY interpolates with its true self from 33ms ago,
-    // NEVER matching a left-side tree/sign with a right-side tree/sign!
+    // Physics-accurate camera-space continuity check using TRUE vertex centroid (cam_x, cam_y, cam_z).
+    // Prevents distant/spawning trees from stealing matches from existing trees or crossing the road!
     static float camera_space_cost(const MvpEntry& prev, const MvpEntry& curr) {
         if (prev.tex_hash != curr.tex_hash) return 1e9f;
 
-        // 1. Check upper 3x3 orientation/scale continuity (allows fast cornering, rejects flips/cuts)
+        // 1. Upper 3x3 orientation/scale continuity (allows sharp cornering, rejects flips/cuts)
         float max_rot_diff = 0.0f;
         float basis_scale = 0.001f;
         for (int r = 0; r < 3; ++r) {
@@ -308,97 +314,133 @@ struct FrameBridge {
         }
         if (max_rot_diff > basis_scale * 0.25f) return 1e9f;
 
-        // 2. Check projection continuity
+        // 2. Projection continuity
         for (int i = 0; i < 16; ++i) {
             if (std::fabs(prev.proj[i] - curr.proj[i]) > std::max(0.25f, std::fabs(curr.proj[i]) * 0.18f)) {
                 return 1e9f;
             }
         }
 
-        // 3. Check camera-space translation (row 3: x=lateral, y=height, z=depth)
-        float px = prev.model[12], py = prev.model[13], pz = prev.model[14];
-        float cx = curr.model[12], cy = curr.model[13], cz = curr.model[14];
+        // 3. True 3D camera-space centroid displacement
+        float px = prev.cam_x, py = prev.cam_y, pz = prev.cam_z;
+        float cx = curr.cam_x, cy = curr.cam_y, cz = curr.cam_z;
 
-        // NEVER match objects on opposite sides of the road (prevents trees/signs flying across road!)
-        if (std::fabs(px) > 350.0f && std::fabs(cx) > 350.0f && (px * cx) < 0.0f) return 1e9f;
+        // NEVER match objects on opposite sides of the road!
+        if (std::fabs(px) > 300.0f && std::fabs(cx) > 300.0f && (px * cx) < 0.0f) return 1e9f;
 
         float dx = std::fabs(cx - px);
         float dy = std::fabs(cy - py);
         float dz = std::fabs(cz - pz);
 
-        // Allow high-speed forward road travel (60-250+ MPH!) while keeping lateral matching tight
+        // Forward travel (dz) per 33ms frame is bounded by car speed (~0..6500) + camera yaw on lateral offset,
+        // NOT by distance! This stops a newly spawned distant tree from ever matching a closer tree!
         float dist = std::max(1500.0f, std::fabs(cz));
-        if (dx > std::max(1200.0f, dist * 0.45f) ||
-            dy > std::max(1000.0f, dist * 0.40f) ||
-            dz > std::max(12000.0f, dist * 1.50f)) {
-            return 1e9f;
-        }
-        return (dx * 2.0f + dy * 2.0f + dz * 0.25f) / dist + (max_rot_diff / basis_scale);
+        float max_dx = 1200.0f + dist * 0.28f;
+        float max_dy = 1000.0f + dist * 0.25f;
+        float max_dz = 6500.0f + (std::fabs(cx) + std::fabs(cy)) * 0.28f;
+        if (dx > max_dx || dy > max_dy || dz > max_dz) return 1e9f;
+
+        return (dx / max_dx) * 1.5f + (dy / max_dy) * 1.5f + (dz / max_dz) * 1.0f
+             + (max_rot_diff / basis_scale) * 2.0f;
     }
 
     void match_mvps_for_interp() {
         auto& mvps = working->mvps;
         working->interp_ready = false;
-        if (working->overlay_seg != prev_overlay_seg || !working->is_racing || prev_mvps.empty()) {
-            for (auto& m : mvps) {
-                std::memcpy(m.prev_model, m.model, sizeof(m.model));
-                std::memcpy(m.prev_proj, m.proj, sizeof(m.proj));
-                m.has_interp = false;
-            }
-            return;
-        }
-
-        // Group previous frame's 3D MVPs by (vtx_key ^ tex_hash) for exact same-object matching
-        std::unordered_map<uint64_t, std::vector<size_t>> by_key;
-        by_key.reserve(prev_mvps.size());
-        for (size_t i = 0; i < prev_mvps.size(); ++i) {
-            if (prev_mvps[i].is_perspective && prev_mvps[i].vtx_key != 0) {
-                uint64_t k = prev_mvps[i].vtx_key ^ (prev_mvps[i].tex_hash * 0x9E3779B97F4A7C15ull);
-                by_key[k].push_back(i);
-            }
-        }
-        std::vector<uint8_t> used(prev_mvps.size(), 0);
-
-        size_t total_persp = 0;
-        size_t matched_persp = 0;
         for (auto& m : mvps) {
             std::memcpy(m.prev_model, m.model, sizeof(m.model));
             std::memcpy(m.prev_proj, m.proj, sizeof(m.proj));
             m.has_interp = false;
-            if (!m.is_perspective || m.vtx_key == 0) continue;
-            ++total_persp;
+            m.prev_fade = 1.0f;
+            m.fade = 1.0f;
+        }
+        if (working->overlay_seg != prev_overlay_seg || !working->is_racing || prev_mvps.empty()) {
+            return;
+        }
 
-            uint64_t k = m.vtx_key ^ (m.tex_hash * 0x9E3779B97F4A7C15ull);
-            auto it = by_key.find(k);
-            if (it == by_key.end()) continue;
+        // Bucket both prev and curr 3D MVPs by (vtx_key ^ tex_hash)
+        std::unordered_map<uint64_t, std::vector<size_t>> prev_by_key;
+        std::unordered_map<uint64_t, std::vector<size_t>> curr_by_key;
+        prev_by_key.reserve(prev_mvps.size());
+        curr_by_key.reserve(mvps.size());
+        for (size_t i = 0; i < prev_mvps.size(); ++i) {
+            if (prev_mvps[i].is_perspective && prev_mvps[i].vtx_key != 0) {
+                uint64_t k = prev_mvps[i].vtx_key ^ (prev_mvps[i].tex_hash * 0x9E3779B97F4A7C15ull);
+                prev_by_key[k].push_back(i);
+            }
+        }
+        size_t total_persp = 0;
+        for (size_t i = 0; i < mvps.size(); ++i) {
+            if (mvps[i].is_perspective && mvps[i].vtx_key != 0) {
+                ++total_persp;
+                uint64_t k = mvps[i].vtx_key ^ (mvps[i].tex_hash * 0x9E3779B97F4A7C15ull);
+                curr_by_key[k].push_back(i);
+            }
+        }
 
-            size_t best_idx = SIZE_MAX;
-            float best_cost = 1.85f;
-            for (size_t cand : it->second) {
-                if (used[cand]) continue;
-                float cost = camera_space_cost(prev_mvps[cand], m);
-                if (cost < best_cost) {
-                    best_cost = cost;
-                    best_idx = cand;
+        // Global best-pair matching per bucket (lowest cost first!)
+        // Eliminates back-to-front draw-order stealing when new trees spawn at the horizon!
+        struct PairCand {
+            float cost;
+            size_t pi;
+            size_t ci;
+        };
+        std::vector<PairCand> pairs;
+        std::vector<uint8_t> used_prev(prev_mvps.size(), 0);
+        std::vector<uint8_t> used_curr(mvps.size(), 0);
+        size_t matched_persp = 0;
+
+        for (const auto& kv : curr_by_key) {
+            auto pit = prev_by_key.find(kv.first);
+            if (pit == prev_by_key.end()) continue;
+            const auto& pvec = pit->second;
+            const auto& cvec = kv.second;
+            pairs.clear();
+            for (size_t ci : cvec) {
+                for (size_t pi : pvec) {
+                    float cost = camera_space_cost(prev_mvps[pi], mvps[ci]);
+                    if (cost < 2.25f) {
+                        pairs.push_back(PairCand{cost, pi, ci});
+                    }
                 }
             }
-            if (best_idx != SIZE_MAX) {
-                used[best_idx] = 1;
-                std::memcpy(m.prev_model, prev_mvps[best_idx].model, sizeof(m.model));
-                std::memcpy(m.prev_proj, prev_mvps[best_idx].proj, sizeof(m.proj));
-                m.has_interp = true;
+            if (pairs.empty()) continue;
+            std::sort(pairs.begin(), pairs.end(), [](const PairCand& a, const PairCand& b) {
+                return a.cost < b.cost;
+            });
+            for (const auto& pc : pairs) {
+                if (used_prev[pc.pi] || used_curr[pc.ci]) continue;
+                used_prev[pc.pi] = 1;
+                used_curr[pc.ci] = 1;
+                auto& dst = mvps[pc.ci];
+                const auto& src = prev_mvps[pc.pi];
+                std::memcpy(dst.prev_model, src.model, sizeof(dst.model));
+                std::memcpy(dst.prev_proj, src.proj, sizeof(dst.proj));
+                dst.has_interp = true;
+                dst.prev_fade = src.fade;
+                dst.fade = std::min(1.0f, src.fade + 0.20f);
                 ++matched_persp;
             }
         }
 
-        // Only interpolate when >= 65% of the 3D scene matched strictly (prevents half-interp flicker!)
-        if (total_persp > 0 && matched_persp * 100 >= total_persp * 65) {
+        // Only interpolate & smoothly fade horizon spawns when the scene is continuous (>= 60% matched)
+        if (total_persp > 0 && matched_persp * 100 >= total_persp * 60) {
             working->interp_ready = true;
+            // Smooth ~165ms horizon fade-in for newly spawned distant road/hills/trees (no harsh pop-in!)
+            for (size_t i = 0; i < mvps.size(); ++i) {
+                auto& m = mvps[i];
+                if (!m.has_interp && m.is_perspective && m.mean_w > 4200.0f) {
+                    m.prev_fade = 0.0f;
+                    m.fade = 0.20f;
+                }
+            }
         } else {
             for (auto& m : mvps) {
                 std::memcpy(m.prev_model, m.model, sizeof(m.model));
                 std::memcpy(m.prev_proj, m.proj, sizeof(m.proj));
                 m.has_interp = false;
+                m.prev_fade = 1.0f;
+                m.fade = 1.0f;
             }
         }
     }
@@ -493,15 +535,17 @@ class Renderer {
     struct GpuTexEntry {
         GLuint id = 0;
         uint32_t gen = 0;
+        int max_lod = 0;
     };
     std::unordered_map<uint64_t, GpuTexEntry> gpu_textures;
 
     GLint loc_xform_mode = -1, loc_mvp = -1, loc_vp_xy = -1, loc_z_enabled = -1;
     GLint loc_x_scale = -1, loc_fog_vtx = -1, loc_fog_params = -1;
-    GLint loc_tex = -1, loc_tex_info = -1, loc_wrap = -1;
+    GLint loc_tex = -1, loc_tex_info = -1, loc_wrap = -1, loc_tex_extra = -1;
     GLint loc_cc0_rgb = -1, loc_cc0_a = -1, loc_cc1_rgb = -1, loc_cc1_a = -1;
     GLint loc_prim = -1, loc_env = -1, loc_fog_col = -1;
     GLint loc_flags0 = -1, loc_flags1 = -1, loc_flags2 = -1;
+    GLint loc_obj_fade = -1;
 
     GLint loc_ui_res = -1;
     GLint loc_blit_tex = -1;
@@ -619,7 +663,9 @@ void main() {
         float ny_bias  = (120.0 - u_vp_xy.y) / 120.0;
         float ox = (nx_scale * clip.x + nx_bias * clip.w) * u_x_scale;
         float oy = (ny_scale * clip.y + ny_bias * clip.w);
-        float oz = (u_z_enabled != 0) ? clip.z : 0.0;
+        // Scale clip.z by 0.80 so polygons near/beyond the far plane never clamp-tie at depth 1.0!
+        // Pure scalar multiple preserves exact 24-bit perspective-correct hyperbolic depth order.
+        float oz = (u_z_enabled != 0) ? (clip.z * 0.80) : 0.0;
         gl_Position = vec4(ox, oy, oz, clip.w);
         if (u_xform_mode == 1 && u_fog_vtx != 0) {
             float ndc_z = (clip.w > 0.01) ? (clip.z / clip.w) : 1.0;
@@ -641,6 +687,7 @@ in vec4 v_col;
 uniform sampler2D u_tex;
 uniform ivec4 u_tex_info;   // (w, h, scale, bilinear)
 uniform ivec4 u_wrap;       // (cms, cmt, masks, maskt)
+uniform ivec4 u_tex_extra;  // (max_lod, tex_detail, is_cutout, unused)
 uniform ivec4 u_cc0_rgb;    // (a0, b0, c0, d0)
 uniform ivec4 u_cc0_a;      // (Aa0, Ab0, Ac0, Ad0)
 uniform ivec4 u_cc1_rgb;    // (a1, b1, c1, d1)
@@ -651,14 +698,14 @@ uniform vec4 u_fog_col;
 uniform ivec4 u_flags0;     // (two_cycle, copy_mode, fog_enabled, use_tex)
 uniform ivec4 u_flags1;     // (alpha_cutout, alpha_cvg_sel, cvg_x_alpha, is_xlu_blend)
 uniform ivec4 u_flags2;     // (color_mode, fog_mode, is_fillrect, is_texrect)
+uniform float u_obj_fade;
 
 out vec4 frag_color;
 
-int wrap_hd(int c, int sz, int cm, int mask, int sc) {
+int wrap_mip(int c, int sz, int cm, int mask_sz) {
     if (sz <= 0) return 0;
     if ((cm & 2) != 0) return clamp(c, 0, sz - 1);
-    int m = (mask > 0) ? ((1 << mask) * sc) : sz;
-    if (m <= 0) m = sz;
+    int m = (mask_sz > 0) ? mask_sz : sz;
     int period = ((cm & 1) != 0) ? (m * 2) : m;
     int w = c % period;
     if (w < 0) w += period;
@@ -666,45 +713,186 @@ int wrap_hd(int c, int sz, int cm, int mask, int sc) {
     return min(w, sz - 1);
 }
 
-vec4 sample_bilinear_at(vec2 uv, int tw, int th, int sc) {
-    vec2 p = uv - vec2(0.5);
+vec4 sample_bilinear_lod(vec2 uv_l0, int lod, int sc) {
+    ivec2 msz = textureSize(u_tex, lod);
+    vec2 sc_xy = vec2(msz) / vec2(max(1, u_tex_info.x), max(1, u_tex_info.y));
+    vec2 p = uv_l0 * sc_xy - vec2(0.5);
     vec2 p0 = floor(p);
     vec2 f = clamp(p - p0, 0.0, 1.0);
-    int u0 = wrap_hd(int(p0.x), tw, u_wrap.x, u_wrap.z, sc);
-    int u1 = wrap_hd(int(p0.x) + 1, tw, u_wrap.x, u_wrap.z, sc);
-    int v0 = wrap_hd(int(p0.y), th, u_wrap.y, u_wrap.w, sc);
-    int v1 = wrap_hd(int(p0.y) + 1, th, u_wrap.y, u_wrap.w, sc);
-    vec4 c00 = texelFetch(u_tex, ivec2(u0, v0), 0);
-    vec4 c10 = texelFetch(u_tex, ivec2(u1, v0), 0);
-    vec4 c01 = texelFetch(u_tex, ivec2(u0, v1), 0);
-    vec4 c11 = texelFetch(u_tex, ivec2(u1, v1), 0);
+    int ms = (u_wrap.z > 0) ? max(1, int(floor(float((1 << u_wrap.z) * sc) * sc_xy.x + 0.5))) : msz.x;
+    int mt = (u_wrap.w > 0) ? max(1, int(floor(float((1 << u_wrap.w) * sc) * sc_xy.y + 0.5))) : msz.y;
+    int u0 = wrap_mip(int(p0.x),     msz.x, u_wrap.x, ms);
+    int u1 = wrap_mip(int(p0.x) + 1, msz.x, u_wrap.x, ms);
+    int v0 = wrap_mip(int(p0.y),     msz.y, u_wrap.y, mt);
+    int v1 = wrap_mip(int(p0.y) + 1, msz.y, u_wrap.y, mt);
+    vec4 c00 = texelFetch(u_tex, ivec2(u0, v0), lod);
+    vec4 c10 = texelFetch(u_tex, ivec2(u1, v0), lod);
+    vec4 c01 = texelFetch(u_tex, ivec2(u0, v1), lod);
+    vec4 c11 = texelFetch(u_tex, ivec2(u1, v1), lod);
     return mix(mix(c00, c10, f.x), mix(c01, c11, f.x), f.y);
+}
+
+vec4 sample_trilinear(vec2 uv_l0, float lod_f, int max_lod, int sc) {
+    int l0 = clamp(int(floor(lod_f)), 0, max_lod);
+    int l1 = min(l0 + 1, max_lod);
+    float lf = clamp(lod_f - float(l0), 0.0, 1.0);
+    vec4 s0 = sample_bilinear_lod(uv_l0, l0, sc);
+    if (l1 == l0 || lf < 0.001) return s0;
+    vec4 s1 = sample_bilinear_lod(uv_l0, l1, sc);
+    return mix(s0, s1, lf);
+}
+
+// Photo-Sharp Magnification: 16-tap Anti-Ringed Catmull-Rom Bicubic + zero-extra-fetch
+// AMD FidelityFX Contrast-Adaptive Sharpening (CAS)! Makes Start/Finish Ladies, signs,
+// cars, and HUD sprites look crisp and photographic at 1080p/1440p/4K!
+vec4 sample_photo_sharp(vec2 uv_l0, int tw, int th, int sc, float cas_peak) {
+    vec2 p = uv_l0 - vec2(0.5);
+    vec2 p0 = floor(p);
+    vec2 f = clamp(p - p0, 0.0, 1.0);
+    int ms = (u_wrap.z > 0) ? ((1 << u_wrap.z) * sc) : tw;
+    int mt = (u_wrap.w > 0) ? ((1 << u_wrap.w) * sc) : th;
+
+    int ux[4];
+    int vy[4];
+    int bx = int(p0.x);
+    int by = int(p0.y);
+    ux[0] = wrap_mip(bx - 1, tw, u_wrap.x, ms);
+    ux[1] = wrap_mip(bx,     tw, u_wrap.x, ms);
+    ux[2] = wrap_mip(bx + 1, tw, u_wrap.x, ms);
+    ux[3] = wrap_mip(bx + 2, tw, u_wrap.x, ms);
+    vy[0] = wrap_mip(by - 1, th, u_wrap.y, mt);
+    vy[1] = wrap_mip(by,     th, u_wrap.y, mt);
+    vy[2] = wrap_mip(by + 1, th, u_wrap.y, mt);
+    vy[3] = wrap_mip(by + 2, th, u_wrap.y, mt);
+
+    vec4 g00 = texelFetch(u_tex, ivec2(ux[0], vy[0]), 0);
+    vec4 g10 = texelFetch(u_tex, ivec2(ux[1], vy[0]), 0);
+    vec4 g20 = texelFetch(u_tex, ivec2(ux[2], vy[0]), 0);
+    vec4 g30 = texelFetch(u_tex, ivec2(ux[3], vy[0]), 0);
+
+    vec4 g01 = texelFetch(u_tex, ivec2(ux[0], vy[1]), 0);
+    vec4 g11 = texelFetch(u_tex, ivec2(ux[1], vy[1]), 0);
+    vec4 g21 = texelFetch(u_tex, ivec2(ux[2], vy[1]), 0);
+    vec4 g31 = texelFetch(u_tex, ivec2(ux[3], vy[1]), 0);
+
+    vec4 g02 = texelFetch(u_tex, ivec2(ux[0], vy[2]), 0);
+    vec4 g12 = texelFetch(u_tex, ivec2(ux[1], vy[2]), 0);
+    vec4 g22 = texelFetch(u_tex, ivec2(ux[2], vy[2]), 0);
+    vec4 g32 = texelFetch(u_tex, ivec2(ux[3], vy[2]), 0);
+
+    vec4 g03 = texelFetch(u_tex, ivec2(ux[0], vy[3]), 0);
+    vec4 g13 = texelFetch(u_tex, ivec2(ux[1], vy[3]), 0);
+    vec4 g23 = texelFetch(u_tex, ivec2(ux[2], vy[3]), 0);
+    vec4 g33 = texelFetch(u_tex, ivec2(ux[3], vy[3]), 0);
+
+    float fx = f.x, fx2 = fx * fx, fx3 = fx2 * fx;
+    vec4 wx = vec4(
+        -0.5 * fx + fx2 - 0.5 * fx3,
+         1.0 - 2.5 * fx2 + 1.5 * fx3,
+         0.5 * fx + 2.0 * fx2 - 1.5 * fx3,
+        -0.5 * fx2 + 0.5 * fx3
+    );
+    float fy = f.y, fy2 = fy * fy, fy3 = fy2 * fy;
+    vec4 wy = vec4(
+        -0.5 * fy + fy2 - 0.5 * fy3,
+         1.0 - 2.5 * fy2 + 1.5 * fy3,
+         0.5 * fy + 2.0 * fy2 - 1.5 * fy3,
+        -0.5 * fy2 + 0.5 * fy3
+    );
+
+    vec4 r0 = g00 * wx.x + g10 * wx.y + g20 * wx.z + g30 * wx.w;
+    vec4 r1 = g01 * wx.x + g11 * wx.y + g21 * wx.z + g31 * wx.w;
+    vec4 r2 = g02 * wx.x + g12 * wx.y + g22 * wx.z + g32 * wx.w;
+    vec4 r3 = g03 * wx.x + g13 * wx.y + g23 * wx.z + g33 * wx.w;
+    vec4 bic = r0 * wy.x + r1 * wy.y + r2 * wy.z + r3 * wy.w;
+
+    // Anti-ringing clamp against local 2x2 texel bounds (crisp edges, zero ringing halos)
+    vec3 lo = min(min(g11.rgb, g21.rgb), min(g12.rgb, g22.rgb)) - vec3(0.025);
+    vec3 hi = max(max(g11.rgb, g21.rgb), max(g12.rgb, g22.rgb)) + vec3(0.025);
+    vec3 e = clamp(bic.rgb, max(vec3(0.0), lo), min(vec3(1.0), hi));
+    float a = clamp(bic.a, 0.0, 1.0);
+
+    // Zero-extra-fetch AMD FidelityFX CAS using the 4x4 grid already in registers
+    if (cas_peak < -0.001) {
+        vec3 nb = mix(mix(g10.rgb, g20.rgb, fx), mix(g11.rgb, g21.rgb, fx), fy);
+        vec3 nh = mix(mix(g12.rgb, g22.rgb, fx), mix(g13.rgb, g23.rgb, fx), fy);
+        vec3 nd = mix(mix(g01.rgb, g11.rgb, fx), mix(g02.rgb, g12.rgb, fx), fy);
+        vec3 nf = mix(mix(g21.rgb, g31.rgb, fx), mix(g22.rgb, g32.rgb, fx), fy);
+        vec3 mn = min(e, min(min(nb, nh), min(nd, nf)));
+        vec3 mx = max(e, max(max(nb, nh), max(nd, nf)));
+        vec3 amp = sqrt(clamp(min(mn, 1.0 - mx) / max(mx, vec3(0.001)), 0.0, 1.0));
+        vec3 wt = amp * cas_peak;
+        e = clamp((e + (nb + nh + nd + nf) * wt) / (1.0 + 4.0 * wt), 0.0, 1.0);
+    }
+    return vec4(e, a);
 }
 
 vec4 sample_n64_tex(vec2 uv_nat) {
     int tw = u_tex_info.x;
     int th = u_tex_info.y;
     int sc = max(1, u_tex_info.z);
+    int max_lod = u_tex_extra.x;
+    int detail = u_tex_extra.y;
+    bool is_cutout_tex = (u_tex_extra.z != 0);
     vec2 uv = uv_nat * float(sc);
+
     if (u_tex_info.w == 0) {
-        int ui = wrap_hd(int(floor(uv.x)), tw, u_wrap.x, u_wrap.z, sc);
-        int vi = wrap_hd(int(floor(uv.y)), th, u_wrap.y, u_wrap.w, sc);
+        int ms = (u_wrap.z > 0) ? ((1 << u_wrap.z) * sc) : tw;
+        int mt = (u_wrap.w > 0) ? ((1 << u_wrap.w) * sc) : th;
+        int ui = wrap_mip(int(floor(uv.x)), tw, u_wrap.x, ms);
+        int vi = wrap_mip(int(floor(uv.y)), th, u_wrap.y, mt);
         return texelFetch(u_tex, ivec2(ui, vi), 0);
     }
-    // Lightweight anisotropic-style supersampling when minifying steeply angled roads at high speed
+
     vec2 dx = dFdx(uv);
     vec2 dy = dFdy(uv);
-    float footprint = max(length(dx), length(dy));
-    if (footprint > 1.75 && u_flags2.w == 0) {
-        vec2 o1 = clamp(dx * 0.25, vec2(-2.0), vec2(2.0));
-        vec2 o2 = clamp(dy * 0.25, vec2(-2.0), vec2(2.0));
-        vec4 s0 = sample_bilinear_at(uv - o1 - o2, tw, th, sc);
-        vec4 s1 = sample_bilinear_at(uv + o1 - o2, tw, th, sc);
-        vec4 s2 = sample_bilinear_at(uv - o1 + o2, tw, th, sc);
-        vec4 s3 = sample_bilinear_at(uv + o1 + o2, tw, th, sc);
-        return (s0 + s1 + s2 + s3) * 0.25;
+    float len_x = length(dx);
+    float len_y = length(dy);
+    float major_ax = max(len_x, len_y);
+    float minor_ax = min(len_x, len_y);
+
+    // Minification path for 3D world (distant trees, mountains, roads):
+    // True N64-wrapping Trilinear + 4-tap Anisotropic filtering -> ZERO distant tree/road flicker!
+    if (major_ax > 1.35 && u_flags2.w == 0 && max_lod > 0) {
+        float eff_ax = max(minor_ax, major_ax * 0.25);
+        float lod_f = clamp(log2(max(eff_ax, 1.0)) - 0.35, 0.0, float(max_lod));
+        vec4 res;
+        if (major_ax > minor_ax * 1.65) {
+            vec2 step_v = (len_x >= len_y ? dx : dy) * 0.25;
+            vec4 s0 = sample_trilinear(uv - step_v * 1.5, lod_f, max_lod, sc);
+            vec4 s1 = sample_trilinear(uv - step_v * 0.5, lod_f, max_lod, sc);
+            vec4 s2 = sample_trilinear(uv + step_v * 0.5, lod_f, max_lod, sc);
+            vec4 s3 = sample_trilinear(uv + step_v * 1.5, lod_f, max_lod, sc);
+            res = (s0 + s1 + s2 + s3) * 0.25;
+        } else {
+            res = sample_trilinear(uv, lod_f, max_lod, sc);
+        }
+        // Preserve foliage/tree alpha coverage at higher mip levels so distant trees stay solid & steady!
+        if (is_cutout_tex && lod_f > 0.01) {
+            res.a = clamp(res.a * (1.0 + lod_f * 0.22), 0.0, 1.0);
+        }
+        return res;
     }
-    return sample_bilinear_at(uv, tw, th, sc);
+
+    // Magnification & 2D Sprite path (Start Flag Lady, Finish Trophy Lady, cars, HUD):
+    // Photo-sharp Catmull-Rom Bicubic + FidelityFX CAS + smooth anti-aliased cutout contours!
+    vec4 res;
+    if (detail != 2 && tw >= 4 && th >= 4) {
+        float cas_peak = (detail == 0)
+            ? ((u_flags2.w != 0 || is_cutout_tex) ? -0.195 : -0.160)
+            : -0.105;
+        res = sample_photo_sharp(uv, tw, th, sc, cas_peak);
+    } else {
+        res = sample_bilinear_lod(uv, 0, sc);
+    }
+
+    // Reconstruct crisp, 1-pixel anti-aliased HD silhouette edges on 1-bit cutout sprites
+    // (Start Flag Lady, Finish Trophy Lady, signs, close trees, HUD text)!
+    if (is_cutout_tex && u_flags1.w == 0 && detail != 2) {
+        float aa = clamp(fwidth(res.a) * 0.70, 0.02, 0.16);
+        res.a = smoothstep(0.50 - aa, 0.50 + aa, res.a);
+    }
+    return res;
 }
 
 vec3 eval_cc_rgb(int sel, bool is_c, vec4 comb, vec4 tex, vec4 shade) {
@@ -766,8 +954,9 @@ void main() {
     }
 
     if (u_flags0.y != 0) {
-        if (tex.a <= 16.0 / 255.0) discard;
-        frag_color = vec4(apply_grade(tex.rgb, u_flags2.x), 1.0);
+        // COPY mode (2D sprites like Start/Finish Ladies & HUD): respect smooth anti-aliased alpha!
+        if (tex.a <= 0.02) discard;
+        frag_color = vec4(apply_grade(tex.rgb, u_flags2.x), tex.a);
         return;
     }
 
@@ -800,9 +989,16 @@ void main() {
     }
 
     if (u_flags0.z != 0) {
-        if (u_flags2.y != 2) {
-            float fog_w = (u_flags2.y == 0) ? (shade.a * (115.0 / 256.0)) : shade.a;
-            out_rgb = mix(out_rgb, u_fog_col.rgb, clamp(fog_w, 0.0, 1.0));
+        if (u_flags2.y == 0) {
+            // Arcade Light: crisp clear foreground/mid-range + smooth atmospheric blend at far draw horizon
+            // so newly streaming road/landscape/trees emerge fluently instead of popping abruptly!
+            float f = clamp(shade.a, 0.0, 1.0);
+            float near_haze = pow(f, 1.8) * 0.36;
+            float horizon_blend = smoothstep(0.66, 0.99, f);
+            float fog_w = mix(near_haze, 0.90, horizon_blend);
+            out_rgb = mix(out_rgb, u_fog_col.rgb, fog_w);
+        } else if (u_flags2.y == 1) {
+            out_rgb = mix(out_rgb, u_fog_col.rgb, clamp(shade.a, 0.0, 1.0));
         }
         out_a = ((u_flags1.x != 0 || u_flags1.w != 0) && u_flags0.w != 0) ? tex.a : 1.0;
     }
@@ -811,9 +1007,13 @@ void main() {
         out_a = 1.0;
     }
 
-    float alpha_thresh = (u_flags1.x != 0 && u_flags1.w == 0) ? 0.5 : (16.0 / 255.0);
+    // Apply cutout discard BEFORE temporal horizon fade so spawning trees/scenery dissolve smoothly 0->100%!
+    float alpha_thresh = (u_flags1.x != 0 && u_flags1.w == 0) ? 0.38 : (16.0 / 255.0);
     if (out_a <= alpha_thresh) discard;
     if (out_a >= 250.0 / 255.0) out_a = 1.0;
+
+    out_a *= u_obj_fade;
+    if (out_a <= 0.01) discard;
     frag_color = vec4(apply_grade(out_rgb, u_flags2.x), out_a);
 }
 )GLSL";
@@ -877,6 +1077,7 @@ void main() {
         loc_tex = fn::GetUniformLocation(scene_prog, "u_tex");
         loc_tex_info = fn::GetUniformLocation(scene_prog, "u_tex_info");
         loc_wrap = fn::GetUniformLocation(scene_prog, "u_wrap");
+        loc_tex_extra = fn::GetUniformLocation(scene_prog, "u_tex_extra");
         loc_cc0_rgb = fn::GetUniformLocation(scene_prog, "u_cc0_rgb");
         loc_cc0_a = fn::GetUniformLocation(scene_prog, "u_cc0_a");
         loc_cc1_rgb = fn::GetUniformLocation(scene_prog, "u_cc1_rgb");
@@ -887,6 +1088,7 @@ void main() {
         loc_flags0 = fn::GetUniformLocation(scene_prog, "u_flags0");
         loc_flags1 = fn::GetUniformLocation(scene_prog, "u_flags1");
         loc_flags2 = fn::GetUniformLocation(scene_prog, "u_flags2");
+        loc_obj_fade = fn::GetUniformLocation(scene_prog, "u_obj_fade");
 
         loc_ui_res = fn::GetUniformLocation(ui_prog, "u_res");
         loc_blit_tex = fn::GetUniformLocation(blit_prog, "u_tex");
@@ -962,21 +1164,31 @@ void main() {
         std::vector<hd::PendingTexUpload> uploads;
         hd::g_tex_cache.drain_uploads(uploads);
         for (const auto& up : uploads) {
+            int max_lod = 0;
+            if (fn::GenerateMipmap && up.w >= 2 && up.h >= 2) {
+                int m = std::max(up.w, up.h);
+                while (m > 1) { m >>= 1; ++max_lod; }
+                max_lod = std::min(max_lod, 5);
+            }
             GLuint tex = 0;
             auto it = gpu_textures.find(up.hash);
             if (it != gpu_textures.end()) {
                 tex = it->second.id;
                 it->second.gen = up.gen;
+                it->second.max_lod = max_lod;
             } else {
                 glGenTextures(1, &tex);
-                gpu_textures.emplace(up.hash, GpuTexEntry{tex, up.gen});
+                gpu_textures.emplace(up.hash, GpuTexEntry{tex, up.gen, max_lod});
             }
             glBindTexture(GL_TEXTURE_2D, tex);
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, max_lod > 0 ? GL_NEAREST_MIPMAP_NEAREST : GL_NEAREST);
             glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
             glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
             glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
             glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, up.w, up.h, 0, GL_RGBA, GL_UNSIGNED_BYTE, up.pixels.data());
+            if (max_lod > 0) {
+                fn::GenerateMipmap(GL_TEXTURE_2D);
+            }
         }
         // Safely garbage-collect ONLY textures from strictly older generations after active_frame moved on!
         if (active_gen > 1 && gpu_textures.size() > 4096) {
@@ -1077,6 +1289,13 @@ void main() {
                 if (sx1 <= sx0 || sy1 <= sy0) continue;
                 glScissor(sx0, rh - sy1, sx1 - sx0, sy1 - sy0);
 
+                float obj_fade = 1.0f;
+                if (cmd.mvp_idx >= 0 && cmd.mvp_idx < static_cast<int32_t>(frame.mvps.size())) {
+                    const MvpEntry& m = frame.mvps[static_cast<size_t>(cmd.mvp_idx)];
+                    obj_fade = allow_interp ? (m.prev_fade * (1.0f - interp_t) + m.fade * interp_t) : m.fade;
+                }
+                if (obj_fade <= 0.01f) continue;
+
                 const bool z_active = (cmd.z_cmp != 0) || (cmd.z_upd != 0);
                 if (z_active) {
                     glEnable(GL_DEPTH_TEST);
@@ -1084,7 +1303,9 @@ void main() {
                 } else {
                     glDisable(GL_DEPTH_TEST);
                 }
-                glDepthMask(cmd.z_upd ? GL_TRUE : GL_FALSE);
+                // Semi-transparent fading-in distant cutout trees shouldn't write depth until opaque
+                const bool suppress_fade_z = (obj_fade < 0.96f) && (cmd.alpha_cutout != 0 || cmd.is_cutout != 0);
+                glDepthMask((cmd.z_upd && !suppress_fade_z) ? GL_TRUE : GL_FALSE);
 
                 if (cmd.zmode == 3) {
                     glEnable(GL_POLYGON_OFFSET_FILL);
@@ -1109,6 +1330,7 @@ void main() {
                 }
                 fn::Uniform1f(loc_x_scale, x_sc);
                 fn::Uniform1i(loc_z_enabled, z_active ? 1 : 0);
+                fn::Uniform1f(loc_obj_fade, obj_fade);
 
                 if (cmd.mvp_idx >= 0 && cmd.mvp_idx < static_cast<int32_t>(frame.mvps.size())) {
                     const MvpEntry& m = frame.mvps[static_cast<size_t>(cmd.mvp_idx)];
@@ -1139,11 +1361,12 @@ void main() {
                 }
 
                 GLuint bound_tex = white_tex;
-                int tw = 0, th = 0, tsc = 1;
+                int tw = 0, th = 0, tsc = 1, max_lod = 0;
                 if (cmd.use_tex && cmd.tex_hash != 0) {
                     auto it = gpu_textures.find(cmd.tex_hash);
                     if (it != gpu_textures.end()) {
                         bound_tex = it->second.id;
+                        max_lod = it->second.max_lod;
                         tw = cmd.tex_w;
                         th = cmd.tex_h;
                         tsc = cmd.tex_scale;
@@ -1152,6 +1375,7 @@ void main() {
                 glBindTexture(GL_TEXTURE_2D, bound_tex);
                 fn::Uniform4i(loc_tex_info, tw, th, tsc, bilinear);
                 fn::Uniform4i(loc_wrap, cmd.cms, cmd.cmt, cmd.masks, cmd.maskt);
+                fn::Uniform4i(loc_tex_extra, max_lod, cfg.tex_detail, cmd.is_cutout, 0);
 
                 fn::Uniform4i(loc_cc0_rgb, cmd.cc_a0, cmd.cc_b0, cmd.cc_c0, cmd.cc_d0);
                 fn::Uniform4i(loc_cc0_a, cmd.cc_Aa0, cmd.cc_Ab0, cmd.cc_Ac0, cmd.cc_Ad0);
