@@ -987,21 +987,11 @@ vec4 sample_n64_tex(vec2 uv_nat) {
         return sample_bilinear_lod(uv, 0, sc);
     }
 
-    // Magnification & Cutout Sprite / Menu path (1080p, 1440p, 4K UHD):
-    vec4 res;
+    // Magnification & Menu path (1080p, 1440p, 4K UHD):
     if (detail != 2 && tw >= 4 && th >= 4) {
-        // Photo clarity pop ONLY on cutout sprites (Start/Finish Ladies, signs, HUD icons — never skies!)
-        bool sprite_pop = (detail == 0) && is_cutout_tex;
-        res = sample_bicubic_clean(uv, tw, th, sc, sprite_pop);
-    } else {
-        res = sample_bilinear_lod(uv, 0, sc);
+        return sample_bicubic_clean(uv, tw, th, sc, false);
     }
-
-    if (is_cutout_tex && u_flags1.w == 0 && detail != 2) {
-        float aa = clamp(fwidth(res.a) * 0.70, 0.02, 0.16);
-        res.a = smoothstep(0.50 - aa, 0.50 + aa, res.a);
-    }
-    return res;
+    return sample_bilinear_lod(uv, 0, sc);
 }
 
 vec3 eval_cc_rgb(int sel, bool is_c, vec4 comb, vec4 tex, vec4 shade) {
@@ -1063,8 +1053,8 @@ void main() {
     }
 
     if (u_flags0.y != 0) {
-        if (tex.a <= 0.02) discard;
-        frag_color = vec4(apply_grade(tex.rgb, u_flags2.x), tex.a);
+        if (tex.a <= 16.0 / 255.0) discard;
+        frag_color = vec4(apply_grade(tex.rgb, u_flags2.x), 1.0);
         return;
     }
 

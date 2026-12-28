@@ -511,10 +511,6 @@ struct TexCache {
             dump_worker.enqueue(std::string(name), w, h, native);
         }
 
-        if (has_trans && has_opaque) {
-            bleed_transparent_rgb(native, w, h);
-        }
-
         CachedTex entry;
         entry.hash = gpu_key;
         entry.is_cutout = is_cutout;
