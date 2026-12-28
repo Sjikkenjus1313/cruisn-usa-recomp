@@ -2253,11 +2253,43 @@ static void execute_fast3d_dl(uint8_t* rdram, uint32_t dl_vram, int depth) {
 
 extern "C" void stage99z4_audio_close();
 extern "C" void stage99z4_audio_set_paused(bool paused);
+
+// Save-safe in-RAM Secret Cars (ATV/Jeep, School Bus, Police Car) and Secret Tracks
+// (Indiana, Chicago, Washington D.C.) toggle on Segment 3 menus.
+// Never touches EEPROM or Controller Pak bytes!
+static void apply_menu_secret_unlocks(uint8_t* rdram) {
+    if (g_active_overlay_seg != 3) return;
+    const int mode = qol::g_settings.unlock_secrets;
+    const bool want_cars   = (mode == qol::UNLOCK_ALL || mode == qol::UNLOCK_CARS_ONLY);
+    const bool want_tracks = (mode == qol::UNLOCK_ALL || mode == qol::UNLOCK_TRACKS_ONLY);
+
+    // 1. Secret Cars table at 0x800421CC: verify invariant row 1 == {4, 5, 6, 0} before touching row 0
+    if ((uint8_t)MEM_BU(4, 0x800421CCu) == 4 &&
+        (uint8_t)MEM_BU(5, 0x800421CCu) == 5 &&
+        (uint8_t)MEM_BU(6, 0x800421CCu) == 6 &&
+        (uint8_t)MEM_BU(7, 0x800421CCu) == 0) {
+        MEM_B(0, 0x800421CCu) = want_cars ? 4 : 0;  // ATV / Jeep <-> La Bomba
+        MEM_B(1, 0x800421CCu) = want_cars ? 5 : 1;  // School Bus <-> Devastator VI
+        MEM_B(2, 0x800421CCu) = want_cars ? 6 : 2;  // Police Car <-> Italia P69
+        MEM_B(3, 0x800421CCu) = 3;                  // '63 Muscle Car
+    }
+
+    // 2. Secret Tracks table at 0x800411F8 (12 x 28-byte slots): verify invariant secret IDs {11, 1, 0}
+    if ((uint32_t)MEM_W(0 * 28 + 8, 0x800411F8u) == 11u &&
+        (uint32_t)MEM_W(3 * 28 + 8, 0x800411F8u) == 1u &&
+        (uint32_t)MEM_W(6 * 28 + 8, 0x800411F8u) == 0u) {
+        MEM_W(0 * 28 + 4, 0x800411F8u) = want_tracks ? 11 : 4;  // Indiana <-> US 101
+        MEM_W(3 * 28 + 4, 0x800411F8u) = want_tracks ? 1  : 8;  // Chicago <-> Golden Gate Park
+        MEM_W(6 * 28 + 4, 0x800411F8u) = want_tracks ? 0  : 2;  // Washington D.C. <-> San Francisco
+    }
+}
+
 extern "C" void hle_submit_frame(uint8_t* rdram, recomp_context* ctx) {
     while (qol::g_menu_open.load(std::memory_order_acquire) && g_running) {
         SDL_Delay(10);
     }
     if (!g_running) { stage99z4_audio_close(); exit(0); }
+    apply_menu_secret_unlocks(rdram);
     const auto y3_enter=Y3Clock::now();
     static thread_local auto y3_prev=y3_enter;
     static thread_local unsigned y3_n=0,y3_gap_n=0,y3_dc_n=0,y3_ac_n=0;
@@ -2913,6 +2945,7 @@ int main(int argc, char** argv) {
         std::puts("STAGE100B4_NATIVE_STARTUP_PASS");std::fflush(stdout);
     } catch(const std::exception& e){std::fprintf(stderr,"[Stage100B4 Refuse] %s\n",e.what());SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR,"Cruis'n USA - startup error",e.what(),nullptr);return 1;}
     SDL_SetHint(SDL_HINT_NO_SIGNAL_HANDLERS, "1");
+    SDL_SetHint("SDL_WINDOWS_DPI_AWARENESS", "permonitorv2");
     signal(SIGINT, sigint_handler);
     // Standalone uses SDL input only; never change the launching terminal.
 
@@ -2930,7 +2963,7 @@ int main(int argc, char** argv) {
 
     const int init_w = (qol::g_settings.aspect_mode == qol::ASPECT_16_9) ? 1280 : 960;
     const int init_h = 720;
-    Uint32 win_flags = SDL_WINDOW_SHOWN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_OPENGL;
+    Uint32 win_flags = SDL_WINDOW_SHOWN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_OPENGL | SDL_WINDOW_ALLOW_HIGHDPI;
     if (qol::g_settings.fullscreen) win_flags |= SDL_WINDOW_FULLSCREEN_DESKTOP;
 
     SDL_Window* window = SDL_CreateWindow("Cruis'n USA Recomp (Esc/F1: Settings | Alt+Enter: Fullscreen)",

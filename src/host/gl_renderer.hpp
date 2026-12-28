@@ -19,6 +19,12 @@
 #ifndef GL_DEPTH_CLAMP
 #define GL_DEPTH_CLAMP 0x864F
 #endif
+#ifndef GL_MULTISAMPLE
+#define GL_MULTISAMPLE 0x809D
+#endif
+#ifndef GL_MAX_SAMPLES
+#define GL_MAX_SAMPLES 0x8D57
+#endif
 
 namespace glr {
 
@@ -67,6 +73,7 @@ inline PFNGLDELETEFRAMEBUFFERSPROC DeleteFramebuffers = nullptr;
 inline PFNGLGENRENDERBUFFERSPROC GenRenderbuffers = nullptr;
 inline PFNGLBINDRENDERBUFFERPROC BindRenderbuffer = nullptr;
 inline PFNGLRENDERBUFFERSTORAGEPROC RenderbufferStorage = nullptr;
+inline PFNGLRENDERBUFFERSTORAGEMULTISAMPLEPROC RenderbufferStorageMultisample = nullptr;
 inline PFNGLDELETERENDERBUFFERSPROC DeleteRenderbuffers = nullptr;
 inline PFNGLBLITFRAMEBUFFERPROC BlitFramebuffer = nullptr;
 
@@ -109,7 +116,7 @@ inline bool load_all() {
     ok &= load_one(EnableVertexAttribArray, "glEnableVertexAttribArray");
     ok &= load_one(VertexAttribPointer, "glVertexAttribPointer");
     ok &= load_one(ActiveTexture, "glActiveTexture");
-    load_one(GenerateMipmap, "glGenerateMipmap");  // Optional-safe (always present in GL 3.3 Core)
+    load_one(GenerateMipmap, "glGenerateMipmap");
     ok &= load_one(GenFramebuffers, "glGenFramebuffers");
     ok &= load_one(BindFramebuffer, "glBindFramebuffer");
     ok &= load_one(FramebufferTexture2D, "glFramebufferTexture2D");
@@ -119,6 +126,7 @@ inline bool load_all() {
     ok &= load_one(GenRenderbuffers, "glGenRenderbuffers");
     ok &= load_one(BindRenderbuffer, "glBindRenderbuffer");
     ok &= load_one(RenderbufferStorage, "glRenderbufferStorage");
+    load_one(RenderbufferStorageMultisample, "glRenderbufferStorageMultisample");
     ok &= load_one(DeleteRenderbuffers, "glDeleteRenderbuffers");
     ok &= load_one(BlitFramebuffer, "glBlitFramebuffer");
     return ok;
@@ -255,7 +263,7 @@ struct SceneFrame {
 };
 
 // ============================================================================
-// Zero-Copy Frame Bridge + Global Best-Pair 60 FPS Matcher & Smooth Pop-In
+// Zero-Copy Frame Bridge + Multi-Pass Global Best-Pair 60 FPS Matcher
 // ============================================================================
 struct FrameBridge {
     using Clock = std::chrono::steady_clock;
@@ -297,11 +305,9 @@ struct FrameBridge {
     }
 
     // Physics-accurate camera-space continuity check using TRUE vertex centroid (cam_x, cam_y, cam_z).
-    // Prevents distant/spawning trees from stealing matches from existing trees or crossing the road!
-    static float camera_space_cost(const MvpEntry& prev, const MvpEntry& curr) {
-        if (prev.tex_hash != curr.tex_hash) return 1e9f;
+    static float camera_space_cost(const MvpEntry& prev, const MvpEntry& curr, bool require_same_tex, float tight_scale) {
+        if (require_same_tex && prev.tex_hash != curr.tex_hash) return 1e9f;
 
-        // 1. Upper 3x3 orientation/scale continuity (allows sharp cornering, rejects flips/cuts)
         float max_rot_diff = 0.0f;
         float basis_scale = 0.001f;
         for (int r = 0; r < 3; ++r) {
@@ -314,14 +320,12 @@ struct FrameBridge {
         }
         if (max_rot_diff > basis_scale * 0.25f) return 1e9f;
 
-        // 2. Projection continuity
         for (int i = 0; i < 16; ++i) {
             if (std::fabs(prev.proj[i] - curr.proj[i]) > std::max(0.25f, std::fabs(curr.proj[i]) * 0.18f)) {
                 return 1e9f;
             }
         }
 
-        // 3. True 3D camera-space centroid displacement
         float px = prev.cam_x, py = prev.cam_y, pz = prev.cam_z;
         float cx = curr.cam_x, cy = curr.cam_y, cz = curr.cam_z;
 
@@ -332,12 +336,10 @@ struct FrameBridge {
         float dy = std::fabs(cy - py);
         float dz = std::fabs(cz - pz);
 
-        // Forward travel (dz) per 33ms frame is bounded by car speed (~0..6500) + camera yaw on lateral offset,
-        // NOT by distance! This stops a newly spawned distant tree from ever matching a closer tree!
         float dist = std::max(1500.0f, std::fabs(cz));
-        float max_dx = 1200.0f + dist * 0.28f;
-        float max_dy = 1000.0f + dist * 0.25f;
-        float max_dz = 6500.0f + (std::fabs(cx) + std::fabs(cy)) * 0.28f;
+        float max_dx = (1200.0f + dist * 0.28f) * tight_scale;
+        float max_dy = (1000.0f + dist * 0.25f) * tight_scale;
+        float max_dz = (6500.0f + (std::fabs(cx) + std::fabs(cy)) * 0.28f) * tight_scale;
         if (dx > max_dx || dy > max_dy || dz > max_dz) return 1e9f;
 
         return (dx / max_dx) * 1.5f + (dy / max_dy) * 1.5f + (dz / max_dz) * 1.0f
@@ -358,80 +360,141 @@ struct FrameBridge {
             return;
         }
 
-        // Bucket both prev and curr 3D MVPs by (vtx_key ^ tex_hash)
-        std::unordered_map<uint64_t, std::vector<size_t>> prev_by_key;
-        std::unordered_map<uint64_t, std::vector<size_t>> curr_by_key;
-        prev_by_key.reserve(prev_mvps.size());
-        curr_by_key.reserve(mvps.size());
+        struct PairCand { float cost; size_t pi; size_t ci; };
+        std::vector<PairCand> pairs;
+        std::vector<uint8_t> used_prev(prev_mvps.size(), 0);
+        std::vector<uint8_t> used_curr(mvps.size(), 0);
+        size_t total_persp = 0;
+        size_t matched_persp = 0;
+
+        auto accept_pair = [&](size_t pi, size_t ci) {
+            used_prev[pi] = 1;
+            used_curr[ci] = 1;
+            auto& dst = mvps[ci];
+            const auto& src = prev_mvps[pi];
+            std::memcpy(dst.prev_model, src.model, sizeof(dst.model));
+            std::memcpy(dst.prev_proj, src.proj, sizeof(dst.proj));
+            dst.has_interp = true;
+            dst.prev_fade = src.fade;
+            dst.fade = std::min(1.0f, src.fade + 0.14f);  // Smooth ~235ms horizon fade-in
+            ++matched_persp;
+        };
+
+        // Pass 1: Exact (vtx_key, tex_hash) global best-pair matching (trees, road, buildings, cars)
+        std::unordered_map<uint64_t, std::vector<size_t>> prev_exact, curr_exact;
+        prev_exact.reserve(prev_mvps.size());
+        curr_exact.reserve(mvps.size());
         for (size_t i = 0; i < prev_mvps.size(); ++i) {
             if (prev_mvps[i].is_perspective && prev_mvps[i].vtx_key != 0) {
                 uint64_t k = prev_mvps[i].vtx_key ^ (prev_mvps[i].tex_hash * 0x9E3779B97F4A7C15ull);
-                prev_by_key[k].push_back(i);
+                prev_exact[k].push_back(i);
             }
         }
-        size_t total_persp = 0;
         for (size_t i = 0; i < mvps.size(); ++i) {
             if (mvps[i].is_perspective && mvps[i].vtx_key != 0) {
                 ++total_persp;
                 uint64_t k = mvps[i].vtx_key ^ (mvps[i].tex_hash * 0x9E3779B97F4A7C15ull);
-                curr_by_key[k].push_back(i);
+                curr_exact[k].push_back(i);
             }
         }
-
-        // Global best-pair matching per bucket (lowest cost first!)
-        // Eliminates back-to-front draw-order stealing when new trees spawn at the horizon!
-        struct PairCand {
-            float cost;
-            size_t pi;
-            size_t ci;
-        };
-        std::vector<PairCand> pairs;
-        std::vector<uint8_t> used_prev(prev_mvps.size(), 0);
-        std::vector<uint8_t> used_curr(mvps.size(), 0);
-        size_t matched_persp = 0;
-
-        for (const auto& kv : curr_by_key) {
-            auto pit = prev_by_key.find(kv.first);
-            if (pit == prev_by_key.end()) continue;
-            const auto& pvec = pit->second;
-            const auto& cvec = kv.second;
+        for (const auto& kv : curr_exact) {
+            auto pit = prev_exact.find(kv.first);
+            if (pit == prev_exact.end()) continue;
             pairs.clear();
-            for (size_t ci : cvec) {
-                for (size_t pi : pvec) {
-                    float cost = camera_space_cost(prev_mvps[pi], mvps[ci]);
-                    if (cost < 2.25f) {
-                        pairs.push_back(PairCand{cost, pi, ci});
-                    }
+            for (size_t ci : kv.second) {
+                for (size_t pi : pit->second) {
+                    float cost = camera_space_cost(prev_mvps[pi], mvps[ci], true, 1.0f);
+                    if (cost < 2.25f) pairs.push_back(PairCand{cost, pi, ci});
                 }
             }
             if (pairs.empty()) continue;
-            std::sort(pairs.begin(), pairs.end(), [](const PairCand& a, const PairCand& b) {
-                return a.cost < b.cost;
-            });
+            std::sort(pairs.begin(), pairs.end(), [](const PairCand& a, const PairCand& b) { return a.cost < b.cost; });
             for (const auto& pc : pairs) {
-                if (used_prev[pc.pi] || used_curr[pc.ci]) continue;
-                used_prev[pc.pi] = 1;
-                used_curr[pc.ci] = 1;
-                auto& dst = mvps[pc.ci];
-                const auto& src = prev_mvps[pc.pi];
-                std::memcpy(dst.prev_model, src.model, sizeof(dst.model));
-                std::memcpy(dst.prev_proj, src.proj, sizeof(dst.proj));
-                dst.has_interp = true;
-                dst.prev_fade = src.fade;
-                dst.fade = std::min(1.0f, src.fade + 0.20f);
-                ++matched_persp;
+                if (!used_prev[pc.pi] && !used_curr[pc.ci]) accept_pair(pc.pi, pc.ci);
             }
         }
 
-        // Only interpolate & smoothly fade horizon spawns when the scene is continuous (>= 60% matched)
+        // Pass 2A: Animated-texture match (same vtx_key, tex_hash changed!)
+        // Fixes flashing roadblock signs & animated checkpoint banners/flags!
+        std::unordered_map<uint64_t, std::vector<size_t>> prev_vtx, curr_vtx;
+        for (size_t i = 0; i < prev_mvps.size(); ++i) {
+            if (!used_prev[i] && prev_mvps[i].is_perspective && prev_mvps[i].vtx_key != 0) {
+                prev_vtx[prev_mvps[i].vtx_key].push_back(i);
+            }
+        }
+        for (size_t i = 0; i < mvps.size(); ++i) {
+            if (!used_curr[i] && mvps[i].is_perspective && mvps[i].vtx_key != 0) {
+                curr_vtx[mvps[i].vtx_key].push_back(i);
+            }
+        }
+        for (const auto& kv : curr_vtx) {
+            auto pit = prev_vtx.find(kv.first);
+            if (pit == prev_vtx.end()) continue;
+            pairs.clear();
+            for (size_t ci : kv.second) {
+                for (size_t pi : pit->second) {
+                    float cost = camera_space_cost(prev_mvps[pi], mvps[ci], false, 0.80f);
+                    if (cost < 1.80f) pairs.push_back(PairCand{cost, pi, ci});
+                }
+            }
+            if (pairs.empty()) continue;
+            std::sort(pairs.begin(), pairs.end(), [](const PairCand& a, const PairCand& b) { return a.cost < b.cost; });
+            for (const auto& pc : pairs) {
+                if (!used_prev[pc.pi] && !used_curr[pc.ci]) accept_pair(pc.pi, pc.ci);
+            }
+        }
+
+        // Pass 2B: Waving-geometry match (same tex_hash, animated vertex positions changed geom_hash!)
+        // Fixes waving checkpoint flags & dynamic animated signs!
+        std::unordered_map<uint64_t, std::vector<size_t>> prev_tex, curr_tex;
+        for (size_t i = 0; i < prev_mvps.size(); ++i) {
+            if (!used_prev[i] && prev_mvps[i].is_perspective && prev_mvps[i].tex_hash != 0) {
+                prev_tex[prev_mvps[i].tex_hash].push_back(i);
+            }
+        }
+        for (size_t i = 0; i < mvps.size(); ++i) {
+            if (!used_curr[i] && mvps[i].is_perspective && mvps[i].tex_hash != 0) {
+                curr_tex[mvps[i].tex_hash].push_back(i);
+            }
+        }
+        for (const auto& kv : curr_tex) {
+            auto pit = prev_tex.find(kv.first);
+            if (pit == prev_tex.end()) continue;
+            pairs.clear();
+            for (size_t ci : kv.second) {
+                for (size_t pi : pit->second) {
+                    float cost = camera_space_cost(prev_mvps[pi], mvps[ci], true, 0.70f);
+                    if (cost < 1.65f) pairs.push_back(PairCand{cost, pi, ci});
+                }
+            }
+            if (pairs.empty()) continue;
+            std::sort(pairs.begin(), pairs.end(), [](const PairCand& a, const PairCand& b) { return a.cost < b.cost; });
+            for (const auto& pc : pairs) {
+                if (!used_prev[pc.pi] && !used_curr[pc.ci]) accept_pair(pc.pi, pc.ci);
+            }
+        }
+
+        // Only interpolate & smoothly fade genuinely new horizon spawns when scene is continuous
         if (total_persp > 0 && matched_persp * 100 >= total_persp * 60) {
             working->interp_ready = true;
-            // Smooth ~165ms horizon fade-in for newly spawned distant road/hills/trees (no harsh pop-in!)
             for (size_t i = 0; i < mvps.size(); ++i) {
                 auto& m = mvps[i];
-                if (!m.has_interp && m.is_perspective && m.mean_w > 4200.0f) {
-                    m.prev_fade = 0.0f;
-                    m.fade = 0.20f;
+                if (!m.has_interp && m.is_perspective && m.mean_w > 4500.0f) {
+                    // Spatial fade guard: NEVER fade-blink an animated sign/flag that already existed nearby!
+                    bool had_nearby = false;
+                    for (const auto& pm : prev_mvps) {
+                        if (!pm.is_perspective) continue;
+                        if (std::fabs(pm.cam_x - m.cam_x) < 1100.0f &&
+                            std::fabs(pm.cam_y - m.cam_y) < 900.0f &&
+                            std::fabs(pm.cam_z - m.cam_z) < 6000.0f) {
+                            had_nearby = true;
+                            break;
+                        }
+                    }
+                    if (!had_nearby) {
+                        m.prev_fade = 0.0f;
+                        m.fade = 0.14f;
+                    }
                 }
             }
         } else {
@@ -512,7 +575,7 @@ struct FrameBridge {
 inline FrameBridge g_bridge{};
 
 // ============================================================================
-// OpenGL 3.3 Core Hardware Renderer
+// OpenGL 3.3 Core Hardware Renderer (4x MSAA + 4K UHD + 4x Super-Res Shaders)
 // ============================================================================
 class Renderer {
     GLuint scene_prog = 0;
@@ -525,8 +588,11 @@ class Renderer {
     GLuint ui_vao = 0, ui_vbo = 0;
     GLuint quad_vao = 0, quad_vbo = 0;
 
+    // Resolve (1x) framebuffer + optional 4x MSAA renderbuffer FBO
     GLuint scene_fbo = 0, scene_color_tex = 0, scene_depth_rbo = 0;
-    int fbo_w = 0, fbo_h = 0;
+    GLuint msaa_fbo = 0, msaa_color_rbo = 0, msaa_depth_rbo = 0;
+    int fbo_w = 0, fbo_h = 0, fbo_samples = 1;
+    int max_hw_samples = 1;
 
     GLuint snap_fbo = 0, snap_color_tex = 0;
     GLuint legacy_tex = 0;
@@ -597,15 +663,34 @@ class Renderer {
         return p;
     }
 
-    void ensure_scene_fbo(int w, int h) {
-        if (scene_fbo && fbo_w == w && fbo_h == h) return;
+    void destroy_scene_fbos() {
+        if (msaa_fbo) {
+            fn::DeleteFramebuffers(1, &msaa_fbo);
+            fn::DeleteRenderbuffers(1, &msaa_color_rbo);
+            fn::DeleteRenderbuffers(1, &msaa_depth_rbo);
+            msaa_fbo = msaa_color_rbo = msaa_depth_rbo = 0;
+        }
         if (scene_fbo) {
             fn::DeleteFramebuffers(1, &scene_fbo);
             glDeleteTextures(1, &scene_color_tex);
             fn::DeleteRenderbuffers(1, &scene_depth_rbo);
+            scene_fbo = scene_color_tex = scene_depth_rbo = 0;
         }
+        fbo_w = fbo_h = 0;
+        fbo_samples = 1;
+    }
+
+    void ensure_scene_fbo(int w, int h, bool want_msaa) {
+        int desired_samples = (want_msaa && fn::RenderbufferStorageMultisample && max_hw_samples >= 2)
+                              ? std::min(4, max_hw_samples) : 1;
+        if (scene_fbo && fbo_w == w && fbo_h == h && fbo_samples == desired_samples) return;
+        destroy_scene_fbos();
+
         fbo_w = w;
         fbo_h = h;
+        fbo_samples = 1;
+
+        // 1x resolve FBO (always created for final blit & pause snapshot)
         fn::GenFramebuffers(1, &scene_fbo);
         fn::BindFramebuffer(GL_FRAMEBUFFER, scene_fbo);
 
@@ -623,6 +708,30 @@ class Renderer {
         fn::RenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, w, h);
         fn::FramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, scene_depth_rbo);
 
+        // Optional 4x MSAA renderbuffer FBO (razor-smooth 3D car & track polygon edges!)
+        if (desired_samples >= 2) {
+            fn::GenFramebuffers(1, &msaa_fbo);
+            fn::BindFramebuffer(GL_FRAMEBUFFER, msaa_fbo);
+
+            fn::GenRenderbuffers(1, &msaa_color_rbo);
+            fn::BindRenderbuffer(GL_RENDERBUFFER, msaa_color_rbo);
+            fn::RenderbufferStorageMultisample(GL_RENDERBUFFER, desired_samples, GL_RGBA8, w, h);
+            fn::FramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, msaa_color_rbo);
+
+            fn::GenRenderbuffers(1, &msaa_depth_rbo);
+            fn::BindRenderbuffer(GL_RENDERBUFFER, msaa_depth_rbo);
+            fn::RenderbufferStorageMultisample(GL_RENDERBUFFER, desired_samples, GL_DEPTH_COMPONENT24, w, h);
+            fn::FramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, msaa_depth_rbo);
+
+            if (fn::CheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE) {
+                fbo_samples = desired_samples;
+            } else {
+                fn::DeleteFramebuffers(1, &msaa_fbo);
+                fn::DeleteRenderbuffers(1, &msaa_color_rbo);
+                fn::DeleteRenderbuffers(1, &msaa_depth_rbo);
+                msaa_fbo = msaa_color_rbo = msaa_depth_rbo = 0;
+            }
+        }
         fn::BindFramebuffer(GL_FRAMEBUFFER, 0);
     }
 
@@ -632,6 +741,9 @@ public:
             std::fprintf(stderr, "[GLRenderer] Failed to load OpenGL 3.3 Core functions.\n");
             return false;
         }
+        GLint hw_s = 1;
+        glGetIntegerv(GL_MAX_SAMPLES, &hw_s);
+        max_hw_samples = std::clamp(static_cast<int>(hw_s), 1, 8);
 
         static const char* kSceneVS = R"GLSL(
 #version 330 core
@@ -663,8 +775,6 @@ void main() {
         float ny_bias  = (120.0 - u_vp_xy.y) / 120.0;
         float ox = (nx_scale * clip.x + nx_bias * clip.w) * u_x_scale;
         float oy = (ny_scale * clip.y + ny_bias * clip.w);
-        // Scale clip.z by 0.80 so polygons near/beyond the far plane never clamp-tie at depth 1.0!
-        // Pure scalar multiple preserves exact 24-bit perspective-correct hyperbolic depth order.
         float oz = (u_z_enabled != 0) ? (clip.z * 0.80) : 0.0;
         gl_Position = vec4(ox, oy, oz, clip.w);
         if (u_xform_mode == 1 && u_fog_vtx != 0) {
@@ -742,48 +852,45 @@ vec4 sample_trilinear(vec2 uv_l0, float lod_f, int max_lod, int sc) {
     return mix(s0, s1, lf);
 }
 
-// Photo-Sharp Magnification: 16-tap Anti-Ringed Catmull-Rom Bicubic + zero-extra-fetch
-// AMD FidelityFX Contrast-Adaptive Sharpening (CAS)! Makes Start/Finish Ladies, signs,
-// cars, and HUD sprites look crisp and photographic at 1080p/1440p/4K!
-vec4 sample_photo_sharp(vec2 uv_l0, int tw, int th, int sc, float cas_peak) {
+// Clean 16-tap Anti-Ringed Catmull-Rom Bicubic for 4x HD textures at 1080p/1440p/4K!
+// No double-CAS pixelation — silky smooth curves on cars AND razor-sharp photo detail on sprites!
+vec4 sample_bicubic_clean(vec2 uv_l0, int tw, int th, int sc, bool gentle_sprite_pop) {
     vec2 p = uv_l0 - vec2(0.5);
     vec2 p0 = floor(p);
     vec2 f = clamp(p - p0, 0.0, 1.0);
     int ms = (u_wrap.z > 0) ? ((1 << u_wrap.z) * sc) : tw;
     int mt = (u_wrap.w > 0) ? ((1 << u_wrap.w) * sc) : th;
 
-    int ux[4];
-    int vy[4];
     int bx = int(p0.x);
     int by = int(p0.y);
-    ux[0] = wrap_mip(bx - 1, tw, u_wrap.x, ms);
-    ux[1] = wrap_mip(bx,     tw, u_wrap.x, ms);
-    ux[2] = wrap_mip(bx + 1, tw, u_wrap.x, ms);
-    ux[3] = wrap_mip(bx + 2, tw, u_wrap.x, ms);
-    vy[0] = wrap_mip(by - 1, th, u_wrap.y, mt);
-    vy[1] = wrap_mip(by,     th, u_wrap.y, mt);
-    vy[2] = wrap_mip(by + 1, th, u_wrap.y, mt);
-    vy[3] = wrap_mip(by + 2, th, u_wrap.y, mt);
+    int ux0 = wrap_mip(bx - 1, tw, u_wrap.x, ms);
+    int ux1 = wrap_mip(bx,     tw, u_wrap.x, ms);
+    int ux2 = wrap_mip(bx + 1, tw, u_wrap.x, ms);
+    int ux3 = wrap_mip(bx + 2, tw, u_wrap.x, ms);
+    int vy0 = wrap_mip(by - 1, th, u_wrap.y, mt);
+    int vy1 = wrap_mip(by,     th, u_wrap.y, mt);
+    int vy2 = wrap_mip(by + 1, th, u_wrap.y, mt);
+    int vy3 = wrap_mip(by + 2, th, u_wrap.y, mt);
 
-    vec4 g00 = texelFetch(u_tex, ivec2(ux[0], vy[0]), 0);
-    vec4 g10 = texelFetch(u_tex, ivec2(ux[1], vy[0]), 0);
-    vec4 g20 = texelFetch(u_tex, ivec2(ux[2], vy[0]), 0);
-    vec4 g30 = texelFetch(u_tex, ivec2(ux[3], vy[0]), 0);
+    vec4 g00 = texelFetch(u_tex, ivec2(ux0, vy0), 0);
+    vec4 g10 = texelFetch(u_tex, ivec2(ux1, vy0), 0);
+    vec4 g20 = texelFetch(u_tex, ivec2(ux2, vy0), 0);
+    vec4 g30 = texelFetch(u_tex, ivec2(ux3, vy0), 0);
 
-    vec4 g01 = texelFetch(u_tex, ivec2(ux[0], vy[1]), 0);
-    vec4 g11 = texelFetch(u_tex, ivec2(ux[1], vy[1]), 0);
-    vec4 g21 = texelFetch(u_tex, ivec2(ux[2], vy[1]), 0);
-    vec4 g31 = texelFetch(u_tex, ivec2(ux[3], vy[1]), 0);
+    vec4 g01 = texelFetch(u_tex, ivec2(ux0, vy1), 0);
+    vec4 g11 = texelFetch(u_tex, ivec2(ux1, vy1), 0);
+    vec4 g21 = texelFetch(u_tex, ivec2(ux2, vy1), 0);
+    vec4 g31 = texelFetch(u_tex, ivec2(ux3, vy1), 0);
 
-    vec4 g02 = texelFetch(u_tex, ivec2(ux[0], vy[2]), 0);
-    vec4 g12 = texelFetch(u_tex, ivec2(ux[1], vy[2]), 0);
-    vec4 g22 = texelFetch(u_tex, ivec2(ux[2], vy[2]), 0);
-    vec4 g32 = texelFetch(u_tex, ivec2(ux[3], vy[2]), 0);
+    vec4 g02 = texelFetch(u_tex, ivec2(ux0, vy2), 0);
+    vec4 g12 = texelFetch(u_tex, ivec2(ux1, vy2), 0);
+    vec4 g22 = texelFetch(u_tex, ivec2(ux2, vy2), 0);
+    vec4 g32 = texelFetch(u_tex, ivec2(ux3, vy2), 0);
 
-    vec4 g03 = texelFetch(u_tex, ivec2(ux[0], vy[3]), 0);
-    vec4 g13 = texelFetch(u_tex, ivec2(ux[1], vy[3]), 0);
-    vec4 g23 = texelFetch(u_tex, ivec2(ux[2], vy[3]), 0);
-    vec4 g33 = texelFetch(u_tex, ivec2(ux[3], vy[3]), 0);
+    vec4 g03 = texelFetch(u_tex, ivec2(ux0, vy3), 0);
+    vec4 g13 = texelFetch(u_tex, ivec2(ux1, vy3), 0);
+    vec4 g23 = texelFetch(u_tex, ivec2(ux2, vy3), 0);
+    vec4 g33 = texelFetch(u_tex, ivec2(ux3, vy3), 0);
 
     float fx = f.x, fx2 = fx * fx, fx3 = fx2 * fx;
     vec4 wx = vec4(
@@ -806,23 +913,24 @@ vec4 sample_photo_sharp(vec2 uv_l0, int tw, int th, int sc, float cas_peak) {
     vec4 r3 = g03 * wx.x + g13 * wx.y + g23 * wx.z + g33 * wx.w;
     vec4 bic = r0 * wy.x + r1 * wy.y + r2 * wy.z + r3 * wy.w;
 
-    // Anti-ringing clamp against local 2x2 texel bounds (crisp edges, zero ringing halos)
-    vec3 lo = min(min(g11.rgb, g21.rgb), min(g12.rgb, g22.rgb)) - vec3(0.025);
-    vec3 hi = max(max(g11.rgb, g21.rgb), max(g12.rgb, g22.rgb)) + vec3(0.025);
+    // Strict anti-ringing clamp (clean edges, zero overshoot halos!)
+    vec3 lo = min(min(g11.rgb, g21.rgb), min(g12.rgb, g22.rgb)) - vec3(0.015);
+    vec3 hi = max(max(g11.rgb, g21.rgb), max(g12.rgb, g22.rgb)) + vec3(0.015);
     vec3 e = clamp(bic.rgb, max(vec3(0.0), lo), min(vec3(1.0), hi));
     float a = clamp(bic.a, 0.0, 1.0);
 
-    // Zero-extra-fetch AMD FidelityFX CAS using the 4x4 grid already in registers
-    if (cas_peak < -0.001) {
+    // Subtle luma-only photo pop ONLY on 2D digitized sprites (Start/Finish Ladies & HUD)
+    // while keeping 3D car paint completely smooth and pixelation-free!
+    if (gentle_sprite_pop) {
         vec3 nb = mix(mix(g10.rgb, g20.rgb, fx), mix(g11.rgb, g21.rgb, fx), fy);
         vec3 nh = mix(mix(g12.rgb, g22.rgb, fx), mix(g13.rgb, g23.rgb, fx), fy);
         vec3 nd = mix(mix(g01.rgb, g11.rgb, fx), mix(g02.rgb, g12.rgb, fx), fy);
         vec3 nf = mix(mix(g21.rgb, g31.rgb, fx), mix(g22.rgb, g32.rgb, fx), fy);
-        vec3 mn = min(e, min(min(nb, nh), min(nd, nf)));
-        vec3 mx = max(e, max(max(nb, nh), max(nd, nf)));
-        vec3 amp = sqrt(clamp(min(mn, 1.0 - mx) / max(mx, vec3(0.001)), 0.0, 1.0));
-        vec3 wt = amp * cas_peak;
-        e = clamp((e + (nb + nh + nd + nf) * wt) / (1.0 + 4.0 * wt), 0.0, 1.0);
+        vec3 avg = (nb + nh + nd + nf) * 0.25;
+        float le = dot(e, vec3(0.299, 0.587, 0.114));
+        float la = dot(avg, vec3(0.299, 0.587, 0.114));
+        float d = clamp((le - la) * 0.42, -0.08, 0.08);
+        e = clamp(e + vec3(d), 0.0, 1.0);
     }
     return vec4(e, a);
 }
@@ -852,7 +960,7 @@ vec4 sample_n64_tex(vec2 uv_nat) {
     float minor_ax = min(len_x, len_y);
 
     // Minification path for 3D world (distant trees, mountains, roads):
-    // True N64-wrapping Trilinear + 4-tap Anisotropic filtering -> ZERO distant tree/road flicker!
+    // True N64-wrapping Trilinear + 4-tap Anisotropic filtering across the 4x mip chain!
     if (major_ax > 1.35 && u_flags2.w == 0 && max_lod > 0) {
         float eff_ax = max(minor_ax, major_ax * 0.25);
         float lod_f = clamp(log2(max(eff_ax, 1.0)) - 0.35, 0.0, float(max_lod));
@@ -867,27 +975,21 @@ vec4 sample_n64_tex(vec2 uv_nat) {
         } else {
             res = sample_trilinear(uv, lod_f, max_lod, sc);
         }
-        // Preserve foliage/tree alpha coverage at higher mip levels so distant trees stay solid & steady!
         if (is_cutout_tex && lod_f > 0.01) {
             res.a = clamp(res.a * (1.0 + lod_f * 0.22), 0.0, 1.0);
         }
         return res;
     }
 
-    // Magnification & 2D Sprite path (Start Flag Lady, Finish Trophy Lady, cars, HUD):
-    // Photo-sharp Catmull-Rom Bicubic + FidelityFX CAS + smooth anti-aliased cutout contours!
+    // Magnification & 2D Sprite path (1080p, 1440p, 4K UHD):
     vec4 res;
     if (detail != 2 && tw >= 4 && th >= 4) {
-        float cas_peak = (detail == 0)
-            ? ((u_flags2.w != 0 || is_cutout_tex) ? -0.195 : -0.160)
-            : -0.105;
-        res = sample_photo_sharp(uv, tw, th, sc, cas_peak);
+        bool sprite_pop = (detail == 0) && (u_flags2.w != 0 || is_cutout_tex);
+        res = sample_bicubic_clean(uv, tw, th, sc, sprite_pop);
     } else {
         res = sample_bilinear_lod(uv, 0, sc);
     }
 
-    // Reconstruct crisp, 1-pixel anti-aliased HD silhouette edges on 1-bit cutout sprites
-    // (Start Flag Lady, Finish Trophy Lady, signs, close trees, HUD text)!
     if (is_cutout_tex && u_flags1.w == 0 && detail != 2) {
         float aa = clamp(fwidth(res.a) * 0.70, 0.02, 0.16);
         res.a = smoothstep(0.50 - aa, 0.50 + aa, res.a);
@@ -954,7 +1056,6 @@ void main() {
     }
 
     if (u_flags0.y != 0) {
-        // COPY mode (2D sprites like Start/Finish Ladies & HUD): respect smooth anti-aliased alpha!
         if (tex.a <= 0.02) discard;
         frag_color = vec4(apply_grade(tex.rgb, u_flags2.x), tex.a);
         return;
@@ -988,15 +1089,17 @@ void main() {
         out_a = clamp((aa - ab) * ac + ad, 0.0, 1.0);
     }
 
+    float horizon_feather = 1.0;
     if (u_flags0.z != 0) {
         if (u_flags2.y == 0) {
-            // Arcade Light: crisp clear foreground/mid-range + smooth atmospheric blend at far draw horizon
-            // so newly streaming road/landscape/trees emerge fluently instead of popping abruptly!
+            // Arcade Light: crisp foreground/mid-range + smooth atmospheric blend + far-edge sky feather
+            // so the blocky far-clip horizon cutoff melts invisibly into the sky backdrop!
             float f = clamp(shade.a, 0.0, 1.0);
-            float near_haze = pow(f, 1.8) * 0.36;
-            float horizon_blend = smoothstep(0.66, 0.99, f);
-            float fog_w = mix(near_haze, 0.90, horizon_blend);
+            float near_haze = pow(f, 1.8) * 0.34;
+            float horizon_blend = smoothstep(0.64, 0.98, f);
+            float fog_w = mix(near_haze, 0.92, horizon_blend);
             out_rgb = mix(out_rgb, u_fog_col.rgb, fog_w);
+            horizon_feather = 1.0 - smoothstep(0.85, 1.00, f) * 0.88;
         } else if (u_flags2.y == 1) {
             out_rgb = mix(out_rgb, u_fog_col.rgb, clamp(shade.a, 0.0, 1.0));
         }
@@ -1007,12 +1110,12 @@ void main() {
         out_a = 1.0;
     }
 
-    // Apply cutout discard BEFORE temporal horizon fade so spawning trees/scenery dissolve smoothly 0->100%!
     float alpha_thresh = (u_flags1.x != 0 && u_flags1.w == 0) ? 0.38 : (16.0 / 255.0);
     if (out_a <= alpha_thresh) discard;
     if (out_a >= 250.0 / 255.0) out_a = 1.0;
 
-    out_a *= u_obj_fade;
+    float eased_fade = smoothstep(0.0, 1.0, clamp(u_obj_fade, 0.0, 1.0));
+    out_a *= eased_fade * horizon_feather;
     if (out_a <= 0.01) discard;
     frag_color = vec4(apply_grade(out_rgb, u_flags2.x), out_a);
 }
@@ -1168,7 +1271,7 @@ void main() {
             if (fn::GenerateMipmap && up.w >= 2 && up.h >= 2) {
                 int m = std::max(up.w, up.h);
                 while (m > 1) { m >>= 1; ++max_lod; }
-                max_lod = std::min(max_lod, 5);
+                max_lod = std::min(max_lod, 6);
             }
             GLuint tex = 0;
             auto it = gpu_textures.find(up.hash);
@@ -1190,7 +1293,6 @@ void main() {
                 fn::GenerateMipmap(GL_TEXTURE_2D);
             }
         }
-        // Safely garbage-collect ONLY textures from strictly older generations after active_frame moved on!
         if (active_gen > 1 && gpu_textures.size() > 4096) {
             for (auto it = gpu_textures.begin(); it != gpu_textures.end(); ) {
                 if (it->second.gen < active_gen) {
@@ -1212,12 +1314,16 @@ void main() {
         cfg.resolve_render_size(win_w, win_h, rw, rh);
         out_fb_w = rw;
         out_fb_h = rh;
-        ensure_scene_fbo(rw, rh);
+        ensure_scene_fbo(rw, rh, cfg.msaa_4x);
 
         const bool is_wide = (cfg.aspect_mode == qol::ASPECT_16_9);
         const float wide_x_scale = is_wide ? (4.0f / 3.0f) / (16.0f / 9.0f) : 1.0f;
 
-        fn::BindFramebuffer(GL_FRAMEBUFFER, scene_fbo);
+        const bool use_msaa = (msaa_fbo != 0 && fbo_samples >= 2);
+        fn::BindFramebuffer(GL_FRAMEBUFFER, use_msaa ? msaa_fbo : scene_fbo);
+        if (use_msaa) glEnable(GL_MULTISAMPLE);
+        else glDisable(GL_MULTISAMPLE);
+
         glViewport(0, 0, rw, rh);
         glDisable(GL_SCISSOR_TEST);
         glDisable(GL_CULL_FACE);
@@ -1261,7 +1367,6 @@ void main() {
             glEnable(GL_BLEND);
             glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
             glEnable(GL_SCISSOR_TEST);
-            // Match N64 RDP: clamp depth instead of chopping near/far Z triangles into holes!
             glEnable(GL_DEPTH_CLAMP);
 
             const int bilinear = (cfg.tex_filter == qol::FILTER_BILINEAR) ? 1 : 0;
@@ -1303,13 +1408,16 @@ void main() {
                 } else {
                     glDisable(GL_DEPTH_TEST);
                 }
-                // Semi-transparent fading-in distant cutout trees shouldn't write depth until opaque
                 const bool suppress_fade_z = (obj_fade < 0.96f) && (cmd.alpha_cutout != 0 || cmd.is_cutout != 0);
                 glDepthMask((cmd.z_upd && !suppress_fade_z) ? GL_TRUE : GL_FALSE);
 
                 if (cmd.zmode == 3) {
                     glEnable(GL_POLYGON_OFFSET_FILL);
                     glPolygonOffset(-2.0f, -2.0f);
+                } else if (cmd.z_cmp && !cmd.z_upd && !cmd.is_xlu_blend) {
+                    // Prevent coplanar overlay Z-fighting on roadblock sign faces & checkpoint banners
+                    glEnable(GL_POLYGON_OFFSET_FILL);
+                    glPolygonOffset(-1.0f, -1.0f);
                 } else {
                     glDisable(GL_POLYGON_OFFSET_FILL);
                 }
@@ -1398,6 +1506,14 @@ void main() {
             fn::BindVertexArray(0);
         }
 
+        // Resolve 4x MSAA renderbuffer -> 1x scene_fbo texture cleanly!
+        if (use_msaa) {
+            glDisable(GL_MULTISAMPLE);
+            fn::BindFramebuffer(GL_READ_FRAMEBUFFER, msaa_fbo);
+            fn::BindFramebuffer(GL_DRAW_FRAMEBUFFER, scene_fbo);
+            fn::BlitFramebuffer(0, 0, rw, rh, 0, 0, rw, rh, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+        }
+
         if (capture_pause_snap && frame.is_racing && !frame.is_legacy) {
             int cx0 = is_wide ? static_cast<int>((rw - rh * (4.0f / 3.0f)) * 0.5f) : 0;
             int cx1 = rw - cx0;
@@ -1465,11 +1581,7 @@ void main() {
     void shutdown() {
         for (auto& kv : gpu_textures) glDeleteTextures(1, &kv.second.id);
         gpu_textures.clear();
-        if (scene_fbo) {
-            fn::DeleteFramebuffers(1, &scene_fbo);
-            glDeleteTextures(1, &scene_color_tex);
-            fn::DeleteRenderbuffers(1, &scene_depth_rbo);
-        }
+        destroy_scene_fbos();
         if (snap_fbo) {
             fn::DeleteFramebuffers(1, &snap_fbo);
             glDeleteTextures(1, &snap_color_tex);

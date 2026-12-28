@@ -25,7 +25,7 @@ struct CachedTex {
     uint64_t hash = 0;
     int w = 0;
     int h = 0;
-    int scale = 1;       // 1 = native, 2 = 2x Arcade HD procedural, N = external HD pack
+    int scale = 1;       // 1 = native, 2 = 2x crisp, 4 = 4x Arcade HD super-res, N = external HD pack
     bool external = false;
     bool is_cutout = false;  // True for 1-bit alpha sprites (trees, signs, start/finish ladies, HUD)
     std::vector<uint32_t> pixels;  // RGBA8888 (R in bits 0..7, G 8..15, B 16..23, A 24..31)
@@ -167,8 +167,7 @@ public:
 };
 
 // Inpaint/bleed opaque RGB into adjacent fully-transparent texels (alpha remains 0).
-// Eliminates dark/white border fringes around trees, signs, and digitized sprites during
-// bicubic/bilinear filtering and mipmap generation!
+// Eliminates dark/white border fringes around trees, signs, and digitized sprites!
 inline void bleed_transparent_rgb(std::vector<uint32_t>& px, int w, int h) {
     const size_t n = static_cast<size_t>(w) * h;
     std::vector<uint8_t> valid(n, 0);
@@ -216,139 +215,175 @@ inline void bleed_transparent_rgb(std::vector<uint32_t>& px, int w, int h) {
     }
 }
 
-// Photo-Grade 2x Upscaler:
-// Separable Catmull-Rom cubic reconstruction (exact integer weights) + diagonal edge-directed
-// anti-aliasing (smooths outlines & cutout curves without cartoon EPX blobbing on faces/photos!)
-// + AMD FidelityFX Contrast-Adaptive Sharpening (CAS) for razor-sharp photographic detail!
-inline void upscale_arcade_hd_2x(const std::vector<uint32_t>& src, int w, int h, int detail_mode,
-                                 std::vector<uint32_t>& dst) {
+// Gentle edge-preserving 5-bit N64 RGB de-bander:
+// Smooths tiny 8-step RGBA5551 color quantization bands on skin/faces/car paint
+// while preserving 100% of real edges and details before super-resolution!
+inline void deband_5bit_gentle(std::vector<uint32_t>& px, int w, int h) {
+    std::vector<uint32_t> out(px.size());
+    const uint32_t* sp = px.data();
+    uint32_t* dp = out.data();
+    for (int y = 0; y < h; ++y) {
+        const uint32_t* rm = sp + static_cast<size_t>(y > 0 ? y - 1 : 0) * w;
+        const uint32_t* rc = sp + static_cast<size_t>(y) * w;
+        const uint32_t* rp = sp + static_cast<size_t>(y + 1 < h ? y + 1 : h - 1) * w;
+        uint32_t* ro = dp + static_cast<size_t>(y) * w;
+        for (int x = 0; x < w; ++x) {
+            int xm = x > 0 ? x - 1 : 0;
+            int xp = x + 1 < w ? x + 1 : w - 1;
+            uint32_t c = rc[x];
+            int cr = c & 0xFF, cg = (c >> 8) & 0xFF, cb = (c >> 16) & 0xFF, ca = (c >> 24) & 0xFF;
+            int sr = cr * 4, sg = cg * 4, sb = cb * 4, sw = 4;
+            uint32_t nb[4] = {rm[x], rp[x], rc[xm], rc[xp]};
+            for (int k = 0; k < 4; ++k) {
+                uint32_t n = nb[k];
+                int nr = n & 0xFF, ng = (n >> 8) & 0xFF, nb_ = (n >> 16) & 0xFF, na = (n >> 24) & 0xFF;
+                if (std::abs(na - ca) > 24) continue;
+                if (std::abs(nr - cr) <= 14 && std::abs(ng - cg) <= 14 && std::abs(nb_ - cb) <= 14) {
+                    sr += nr; sg += ng; sb += nb_; sw += 1;
+                }
+            }
+            ro[x] = pack_rgba((sr + sw / 2) / sw, (sg + sw / 2) / sw, (sb + sw / 2) / sw, ca);
+        }
+    }
+    px.swap(out);
+}
+
+// Perceptual YUV+Alpha color distance for directional edge reconstruction (xBR-inspired)
+inline int yuv_dist(uint32_t c1, uint32_t c2) {
+    int dr = int(c1 & 0xFF) - int(c2 & 0xFF);
+    int dg = int((c1 >> 8) & 0xFF) - int((c2 >> 8) & 0xFF);
+    int db = int((c1 >> 16) & 0xFF) - int((c2 >> 16) & 0xFF);
+    int da = int((c1 >> 24) & 0xFF) - int((c2 >> 24) & 0xFF);
+    int dy = (dr * 3 + dg * 6 + db) >> 3;
+    int du = (db - dr) >> 2;
+    int dv = (dr - dg) >> 2;
+    return std::abs(dy) * 4 + std::abs(du) * 2 + std::abs(dv) * 2 + std::abs(da) * 4;
+}
+
+inline uint32_t lerp_rgba(uint32_t a, uint32_t b, int num, int den) {
+    int inv = den - num;
+    int r = (int(a & 0xFF) * inv + int(b & 0xFF) * num + den / 2) / den;
+    int g = (int((a >> 8) & 0xFF) * inv + int((b >> 8) & 0xFF) * num + den / 2) / den;
+    int bl = (int((a >> 16) & 0xFF) * inv + int((b >> 16) & 0xFF) * num + den / 2) / den;
+    int al = (int((a >> 24) & 0xFF) * inv + int((b >> 24) & 0xFF) * num + den / 2) / den;
+    return pack_rgba(r, g, bl, al);
+}
+
+// Clean Anti-Aliased Directional 2x Upscaler (xBR-style curvature reconstruction + Mitchell smooth fallback).
+// Turns square N64 pixels on cars, stripes, flags, hair, limbs, and signs into smooth curves
+// with ZERO blockiness and ZERO pixel-grid exaggeration!
+inline void upscale_directional_2x(const std::vector<uint32_t>& src, int w, int h,
+                                   std::vector<uint32_t>& dst) {
     const int dw = w * 2;
     const int dh = h * 2;
     dst.resize(static_cast<size_t>(dw) * dh);
+    const uint32_t* sp = src.data();
+    uint32_t* dp = dst.data();
 
-    // 1. Horizontal 2x pass (w -> dw, height h) with Catmull-Rom at -0.25 and +0.25:
-    // Weights (-9, 111, 29, -3) / 128, clamped to local 2-tap [min-6, max+6] (anti-ringing)
-    std::vector<uint32_t> tmp(static_cast<size_t>(dw) * h);
-    auto cr_sample = [](uint32_t c0, uint32_t c1, uint32_t c2, uint32_t c3) -> uint32_t {
-        auto eval_ch = [](int v0, int v1, int v2, int v3) -> int {
-            int val = (-9 * v0 + 111 * v1 + 29 * v2 - 3 * v3 + 64) >> 7;
-            int lo = std::min(v1, v2) - 6;
-            int hi = std::max(v1, v2) + 6;
-            return std::clamp(val, std::max(0, lo), std::min(255, hi));
-        };
-        auto eval_a = [](int v1, int v2) -> int {
-            return (3 * v1 + v2 + 2) >> 2;
-        };
-        int r = eval_ch(c0 & 0xFF, c1 & 0xFF, c2 & 0xFF, c3 & 0xFF);
-        int g = eval_ch((c0 >> 8) & 0xFF, (c1 >> 8) & 0xFF, (c2 >> 8) & 0xFF, (c3 >> 8) & 0xFF);
-        int b = eval_ch((c0 >> 16) & 0xFF, (c1 >> 16) & 0xFF, (c2 >> 16) & 0xFF, (c3 >> 16) & 0xFF);
-        int a = eval_a((c1 >> 24) & 0xFF, (c2 >> 24) & 0xFF);
-        return pack_rgba(r, g, b, a);
+    auto at = [&](int x, int y) -> uint32_t {
+        x = std::clamp(x, 0, w - 1);
+        y = std::clamp(y, 0, h - 1);
+        return sp[static_cast<size_t>(y) * w + x];
     };
 
-    const uint32_t* sp = src.data();
-    uint32_t* tp = tmp.data();
-    for (int y = 0; y < h; ++y) {
-        const uint32_t* row = sp + static_cast<size_t>(y) * w;
-        uint32_t* out = tp + static_cast<size_t>(y) * dw;
-        for (int x = 0; x < w; ++x) {
-            uint32_t cm2 = row[std::max(0, x - 2)];
-            uint32_t cm1 = row[std::max(0, x - 1)];
-            uint32_t c0  = row[x];
-            uint32_t cp1 = row[std::min(w - 1, x + 1)];
-            uint32_t cp2 = row[std::min(w - 1, x + 2)];
-            // Left subpixel (-0.25): biased toward cm1
-            out[x * 2]     = cr_sample(cp1, c0, cm1, cm2);
-            // Right subpixel (+0.25): biased toward cp1
-            out[x * 2 + 1] = cr_sample(cm1, c0, cp1, cp2);
-        }
-    }
+    // Resolve one subpixel corner of pixel E given:
+    //   H = horizontal neighbor, V = vertical neighbor, D = diagonal neighbor,
+    //   H2/V2 = extended neighbors along the 2:1 / 1:2 slope lines (xBR 5x5 neighborhood!)
+    auto solve_corner = [](uint32_t E, uint32_t H, uint32_t V, uint32_t D,
+                           uint32_t H_opp, uint32_t V_opp,
+                           uint32_t H2, uint32_t V2) -> uint32_t {
+        // Compute diagonal edge weight vs perpendicular edge weight (full xBR metric!)
+        int wd_hv = yuv_dist(E, D) + yuv_dist(H_opp, V_opp) + yuv_dist(H, H2) + yuv_dist(V, V2);
+        int wd_ed = yuv_dist(H, V) * 2 + yuv_dist(E, H_opp) + yuv_dist(E, V_opp);
 
-    // 2. Vertical 2x pass (h -> dh, width dw)
-    uint32_t* dp = dst.data();
+        // Smooth bilinear/Mitchell baseline for continuous photographic gradients (skin, sky, shading)
+        // Weights: 9*E + 3*H + 3*V + 1*D / 16 (zero ringing, completely smooth)
+        int br = (9 * int(E & 0xFF) + 3 * int(H & 0xFF) + 3 * int(V & 0xFF) + int(D & 0xFF) + 8) >> 4;
+        int bg = (9 * int((E >> 8) & 0xFF) + 3 * int((H >> 8) & 0xFF) + 3 * int((V >> 8) & 0xFF) + int((D >> 8) & 0xFF) + 8) >> 4;
+        int bb = (9 * int((E >> 16) & 0xFF) + 3 * int((H >> 16) & 0xFF) + 3 * int((V >> 16) & 0xFF) + int((D >> 16) & 0xFF) + 8) >> 4;
+        int ba = (9 * int((E >> 24) & 0xFF) + 3 * int((H >> 24) & 0xFF) + 3 * int((V >> 24) & 0xFF) + int((D >> 24) & 0xFF) + 8) >> 4;
+        uint32_t smooth_px = pack_rgba(br, bg, bb, ba);
+
+        // If H and V clearly form a diagonal edge cutting past E (45 deg, 2:1, or 1:2 slope):
+        if (wd_ed + 32 < wd_hv) {
+            int d_eh = yuv_dist(E, H);
+            int d_ev = yuv_dist(E, V);
+            // Pick the closer of H/V or their crisp midpoint along the edge
+            uint32_t edge_col = lerp_rgba(H, V, 1, 2);
+            // Check if 2:1 shallow/steep slope or crisp 45 deg diagonal
+            bool steep_v = (yuv_dist(H, V2) * 2 < yuv_dist(V, H2));
+            bool shallow_h = (yuv_dist(V, H2) * 2 < yuv_dist(H, V2));
+            int blend_num = (steep_v || shallow_h) ? 11 : 9;
+            // Weight smoothly by how strong the edge contrast is so subtle skin tones stay soft!
+            int strength = std::clamp((wd_hv - wd_ed - 32) / 16, 1, 16);
+            int w_num = (blend_num * strength) / 16;
+            if (d_eh < d_ev && d_eh * 2 < d_ev) edge_col = H;
+            else if (d_ev < d_eh && d_ev * 2 < d_eh) edge_col = V;
+            return lerp_rgba(smooth_px, edge_col, w_num, 16);
+        }
+        return smooth_px;
+    };
+
     for (int y = 0; y < h; ++y) {
-        const uint32_t* rm2 = tp + static_cast<size_t>(std::max(0, y - 2)) * dw;
-        const uint32_t* rm1 = tp + static_cast<size_t>(std::max(0, y - 1)) * dw;
-        const uint32_t* r0  = tp + static_cast<size_t>(y) * dw;
-        const uint32_t* rp1 = tp + static_cast<size_t>(std::min(h - 1, y + 1)) * dw;
-        const uint32_t* rp2 = tp + static_cast<size_t>(std::min(h - 1, y + 2)) * dw;
         uint32_t* out0 = dp + static_cast<size_t>(y * 2) * dw;
         uint32_t* out1 = dp + static_cast<size_t>(y * 2 + 1) * dw;
-        for (int x = 0; x < dw; ++x) {
-            out0[x] = cr_sample(rp1[x], r0[x], rm1[x], rm2[x]);
-            out1[x] = cr_sample(rm1[x], r0[x], rp1[x], rp2[x]);
+        for (int x = 0; x < w; ++x) {
+            uint32_t E  = at(x, y);
+            uint32_t N  = at(x, y - 1);
+            uint32_t S  = at(x, y + 1);
+            uint32_t W  = at(x - 1, y);
+            uint32_t Ea = at(x + 1, y);
+            uint32_t NW = at(x - 1, y - 1);
+            uint32_t NE = at(x + 1, y - 1);
+            uint32_t SW = at(x - 1, y + 1);
+            uint32_t SE = at(x + 1, y + 1);
+
+            out0[x * 2]     = solve_corner(E, W,  N, NW, Ea, S,  at(x - 2, y), at(x, y - 2));
+            out0[x * 2 + 1] = solve_corner(E, Ea, N, NE, W,  S,  at(x + 2, y), at(x, y - 2));
+            out1[x * 2]     = solve_corner(E, W,  S, SW, Ea, N,  at(x - 2, y), at(x, y + 2));
+            out1[x * 2 + 1] = solve_corner(E, Ea, S, SE, W,  N,  at(x + 2, y), at(x, y + 2));
         }
     }
+}
 
-    // 3. Diagonal edge-directed contour smoothing (clean curves on flags, hair, limbs, car stripes)
-    auto luma_diff = [](uint32_t a, uint32_t b) -> int {
-        int dr = int(a & 0xFF) - int(b & 0xFF);
-        int dg = int((a >> 8) & 0xFF) - int((b >> 8) & 0xFF);
-        int db = int((a >> 16) & 0xFF) - int((b >> 16) & 0xFF);
-        int da = int((a >> 24) & 0xFF) - int((b >> 24) & 0xFF);
-        return std::abs(dr) + std::abs(dg) * 2 + std::abs(db) + std::abs(da) * 2;
-    };
-    auto blend_edge = [](uint32_t base, uint32_t e1, uint32_t e2) -> uint32_t {
-        int r = (2 * int(base & 0xFF) + int(e1 & 0xFF) + int(e2 & 0xFF) + 2) >> 2;
-        int g = (2 * int((base >> 8) & 0xFF) + int((e1 >> 8) & 0xFF) + int((e2 >> 8) & 0xFF) + 2) >> 2;
-        int b = (2 * int((base >> 16) & 0xFF) + int((e1 >> 16) & 0xFF) + int((e2 >> 16) & 0xFF) + 2) >> 2;
-        int a = (2 * int((base >> 24) & 0xFF) + int((e1 >> 24) & 0xFF) + int((e2 >> 24) & 0xFF) + 2) >> 2;
-        return pack_rgba(r, g, b, a);
+// Single-pass Luma-only Contrast-Adaptive Clarity Enhancement (photo-sharp eyes/hair/gold/decals
+// without ever amplifying chroma noise or square pixel blocks!)
+inline void apply_luma_clarity(std::vector<uint32_t>& px, int w, int h, float strength) {
+    std::vector<uint32_t> out(px.size());
+    const uint32_t* sp = px.data();
+    uint32_t* dp = out.data();
+    auto luma_of = [](uint32_t c) -> float {
+        return 0.299f * float(c & 0xFF) + 0.587f * float((c >> 8) & 0xFF) + 0.114f * float((c >> 16) & 0xFF);
     };
     for (int y = 0; y < h; ++y) {
-        const uint32_t* rm = sp + static_cast<size_t>(std::max(0, y - 1)) * w;
+        const uint32_t* rm = sp + static_cast<size_t>(y > 0 ? y - 1 : 0) * w;
         const uint32_t* rc = sp + static_cast<size_t>(y) * w;
-        const uint32_t* rp = sp + static_cast<size_t>(std::min(h - 1, y + 1)) * w;
-        uint32_t* o0 = dp + static_cast<size_t>(y * 2) * dw;
-        uint32_t* o1 = dp + static_cast<size_t>(y * 2 + 1) * dw;
+        const uint32_t* rp = sp + static_cast<size_t>(y + 1 < h ? y + 1 : h - 1) * w;
+        uint32_t* ro = dp + static_cast<size_t>(y) * w;
         for (int x = 0; x < w; ++x) {
-            int xm = std::max(0, x - 1);
-            int xp = std::min(w - 1, x + 1);
-            uint32_t P = rc[x];
-            uint32_t A = rm[x], B = rc[xp], C = rc[xm], D = rp[x];
-            if (luma_diff(C, A) * 2 + 36 < luma_diff(P, rm[xm])) o0[x * 2]     = blend_edge(o0[x * 2],     C, A);
-            if (luma_diff(A, B) * 2 + 36 < luma_diff(P, rm[xp])) o0[x * 2 + 1] = blend_edge(o0[x * 2 + 1], A, B);
-            if (luma_diff(D, C) * 2 + 36 < luma_diff(P, rp[xm])) o1[x * 2]     = blend_edge(o1[x * 2],     D, C);
-            if (luma_diff(B, D) * 2 + 36 < luma_diff(P, rp[xp])) o1[x * 2 + 1] = blend_edge(o1[x * 2 + 1], B, D);
-        }
-    }
-
-    // 4. AMD FidelityFX Contrast-Adaptive Sharpening (CAS) pass at 2x resolution:
-    // Sharpens subtle photographic detail (eyes, hair, trophy highlights, car decals)
-    // while automatically backing off on high-contrast edges (zero halo/ringing!).
-    const float peak = (detail_mode == qol::DETAIL_ARCADE_HD) ? -0.175f : -0.115f;
-    std::vector<uint32_t> sharp(dst.size());
-    uint32_t* shp = sharp.data();
-    for (int y = 0; y < dh; ++y) {
-        const uint32_t* rm = dp + static_cast<size_t>(y > 0 ? y - 1 : 0) * dw;
-        const uint32_t* rc = dp + static_cast<size_t>(y) * dw;
-        const uint32_t* rp = dp + static_cast<size_t>(y + 1 < dh ? y + 1 : dh - 1) * dw;
-        uint32_t* ro = shp + static_cast<size_t>(y) * dw;
-        for (int x = 0; x < dw; ++x) {
             int xm = x > 0 ? x - 1 : 0;
-            int xp = x + 1 < dw ? x + 1 : dw - 1;
+            int xp = x + 1 < w ? x + 1 : w - 1;
             uint32_t c = rc[x];
-            uint32_t n0 = rm[x], n1 = rp[x], n2 = rc[xm], n3 = rc[xp];
-            int ca = (c >> 24) & 0xFF;
-
-            auto cas_ch = [&](int shift) -> int {
-                int e = (c >> shift) & 0xFF;
-                int b = (n0 >> shift) & 0xFF;
-                int h_ = (n1 >> shift) & 0xFF;
-                int d = (n2 >> shift) & 0xFF;
-                int f = (n3 >> shift) & 0xFF;
-                int mn = std::min({e, b, h_, d, f});
-                int mx = std::max({e, b, h_, d, f});
-                int denom = std::max(mx, 1);
-                float amp = std::sqrt(std::clamp(float(std::min(mn, 255 - mx)) / float(denom), 0.0f, 1.0f));
-                float wt = amp * peak;
-                float out_v = (float(e) + float(b + h_ + d + f) * wt) / (1.0f + 4.0f * wt);
-                return std::clamp(int(out_v + 0.5f), 0, 255);
-            };
-            ro[x] = pack_rgba(cas_ch(0), cas_ch(8), cas_ch(16), ca);
+            float y_c = luma_of(c);
+            float y0 = luma_of(rm[x]);
+            float y1 = luma_of(rp[x]);
+            float y2 = luma_of(rc[xm]);
+            float y3 = luma_of(rc[xp]);
+            float mn = std::min({y_c, y0, y1, y2, y3});
+            float mx = std::max({y_c, y0, y1, y2, y3});
+            float avg = (y0 + y1 + y2 + y3) * 0.25f;
+            float amp = std::sqrt(std::clamp(std::min(mn, 255.0f - mx) / std::max(mx, 1.0f), 0.0f, 1.0f));
+            float delta = (y_c - avg) * strength * (0.45f + 0.55f * amp);
+            // Clamp overshoot tightly so hard edges stay silky smooth (zero halos!)
+            delta = std::clamp(delta, -22.0f, 22.0f);
+            int r = std::clamp(int(float(c & 0xFF) + delta + 0.5f), 0, 255);
+            int g = std::clamp(int(float((c >> 8) & 0xFF) + delta + 0.5f), 0, 255);
+            int b = std::clamp(int(float((c >> 16) & 0xFF) + delta + 0.5f), 0, 255);
+            int a = (c >> 24) & 0xFF;
+            ro[x] = pack_rgba(r, g, b, a);
         }
     }
-    dst.swap(sharp);
+    px.swap(out);
 }
 
 struct TexCache {
@@ -375,8 +410,6 @@ struct TexCache {
     const CachedTex& fetch(const TileT& tile, int w, int h,
                            const uint8_t* tmem, const uint16_t* tlut, bool tlut_loaded,
                            const qol::Settings& s, SampleFn&& sample_native) {
-        // Only bump generation when the user explicitly toggles Tex Detail or HD Packs in Settings!
-        // Never wipe active GPU textures mid-frame (which previously caused white flickers!).
         if (cached_detail != s.tex_detail || cached_hd_packs != s.hd_textures) {
             map.clear();
             cached_detail = s.tex_detail;
@@ -384,7 +417,6 @@ struct TexCache {
             ++tex_gen;
         }
 
-        // Exact TMEM + TLUT + Tile-metadata hash (zero collisions!)
         uint32_t base_bytes = (tile.tmem * 8u) & 0xFFFu;
         uint32_t row_bytes = tile.line * 8u;
         if (row_bytes == 0) {
@@ -427,7 +459,6 @@ struct TexCache {
         }
         if (content_hash == 0) content_hash = 1;
 
-        // Combine content_hash with tex_gen for GPU cache key so settings changes never invalidate live frames!
         uint64_t gpu_key = fnv_mix(content_hash, uint64_t(tex_gen) * 0x9E3779B97F4A7C15ull);
         if (gpu_key == 0) gpu_key = 1;
 
@@ -450,7 +481,7 @@ struct TexCache {
         }
         const bool is_cutout = has_trans && has_opaque && !has_mid;
 
-        // Async background BMP dump (original untouched native pixels, zero disk I/O stutter!)
+        // Async background BMP dump (original untouched native pixels)
         if (s.dump_textures && dumped.insert(content_hash).second) {
             char name[96];
             std::snprintf(name, sizeof(name), "textures_dump/%016llx_%dx%d.bmp",
@@ -458,7 +489,6 @@ struct TexCache {
             dump_worker.enqueue(std::string(name), w, h, native);
         }
 
-        // Inpaint opaque RGB into transparent border pixels so bicubic/mipmaps never bleed black halos!
         if (has_trans && has_opaque) {
             bleed_transparent_rgb(native, w, h);
         }
@@ -477,11 +507,31 @@ struct TexCache {
         }
 
         if (!loaded_ext) {
-            if (s.tex_detail != qol::DETAIL_ORIGINAL && w >= 4 && h >= 4 && w <= 256 && h <= 256) {
+            if (s.tex_detail == qol::DETAIL_ARCADE_HD && w >= 4 && h >= 4 && w <= 256 && h <= 256) {
+                // Remove 5-bit RGBA5551 banding before super-resolution so skin, cars & faces stay silky smooth!
+                deband_5bit_gentle(native, w, h);
+                std::vector<uint32_t> up2;
+                upscale_directional_2x(native, w, h, up2);
+                if (w <= 64 && h <= 64) {
+                    // True 4x Arcade HD super-resolution for cars, Start/Finish Ladies, signs, and trophies!
+                    upscale_directional_2x(up2, w * 2, h * 2, entry.pixels);
+                    apply_luma_clarity(entry.pixels, w * 4, h * 4, is_cutout ? 0.65f : 0.45f);
+                    entry.w = w * 4;
+                    entry.h = h * 4;
+                    entry.scale = 4;
+                } else {
+                    apply_luma_clarity(up2, w * 2, h * 2, 0.42f);
+                    entry.w = w * 2;
+                    entry.h = h * 2;
+                    entry.scale = 2;
+                    entry.pixels = std::move(up2);
+                }
+            } else if (s.tex_detail == qol::DETAIL_CRISP && w >= 4 && h >= 4 && w <= 256 && h <= 256) {
+                upscale_directional_2x(native, w, h, entry.pixels);
+                apply_luma_clarity(entry.pixels, w * 2, h * 2, 0.35f);
                 entry.w = w * 2;
                 entry.h = h * 2;
                 entry.scale = 2;
-                upscale_arcade_hd_2x(native, w, h, s.tex_detail, entry.pixels);
             } else {
                 entry.w = w;
                 entry.h = h;

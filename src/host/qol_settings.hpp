@@ -30,9 +30,9 @@ enum TexFilterMode : int {
 };
 
 enum TexDetailMode : int {
-    DETAIL_ARCADE_HD = 0,
-    DETAIL_CRISP = 1,
-    DETAIL_ORIGINAL = 2,
+    DETAIL_ARCADE_HD = 0,  // True 4x directional super-resolution + 5-bit de-banding + photo clarity
+    DETAIL_CRISP = 1,      // Clean 2x crisp upscaling
+    DETAIL_ORIGINAL = 2,   // Authentic 1x N64 texels
 };
 
 enum ColorMode : int {
@@ -47,10 +47,19 @@ enum FogMode : int {
     FOG_OFF = 2,
 };
 
+enum UnlockMode : int {
+    UNLOCK_OFF = 0,
+    UNLOCK_ALL = 1,         // Secret Cars (Jeep, School Bus, Police Car) + Secret Tracks (Indiana, Chicago, DC)
+    UNLOCK_CARS_ONLY = 2,   // Secret Cars only
+    UNLOCK_TRACKS_ONLY = 3, // Secret Tracks only
+};
+
 struct Settings {
     bool fullscreen = false;
     int aspect_mode = ASPECT_16_9;
-    int res_scale = 5;              // 1=240p, 2=480p, 3=720p, 4=960p, 5=Native Window
+    // 1=240p, 2=480p, 3=720p, 4=1080p, 5=Native (Auto up to 4K), 6=1440p (2K), 7=2160p (4K UHD)
+    int res_scale = 5;
+    bool msaa_4x = true;
     int fps_mode = FPS_SMOOTH_60;
     int tex_filter = FILTER_BILINEAR;
     int tex_detail = DETAIL_ARCADE_HD;
@@ -60,10 +69,12 @@ struct Settings {
     bool show_fps = false;
     bool dump_textures = false;
     bool hd_textures = true;
+    int unlock_secrets = UNLOCK_OFF;
 
     void apply_arcade_preset() {
         aspect_mode = ASPECT_16_9;
         res_scale = 5;
+        msaa_4x = true;
         fps_mode = FPS_SMOOTH_60;
         tex_filter = FILTER_BILINEAR;
         tex_detail = DETAIL_ARCADE_HD;
@@ -76,6 +87,7 @@ struct Settings {
     void apply_classic_preset() {
         aspect_mode = ASPECT_4_3;
         res_scale = 1;
+        msaa_4x = false;
         fps_mode = FPS_ORIGINAL_30;
         tex_filter = FILTER_NEAREST;
         tex_detail = DETAIL_ORIGINAL;
@@ -86,7 +98,8 @@ struct Settings {
     }
 
     void resolve_render_size(int win_w, int win_h, int& out_w, int& out_h) const {
-        if (res_scale >= 5) {
+        const bool wide = (aspect_mode == ASPECT_16_9);
+        if (res_scale == 5) {
             int rw = std::max(320, win_w);
             int rh = std::max(240, win_h);
             float target = target_aspect();
@@ -97,27 +110,15 @@ struct Settings {
             out_h = std::clamp(rh, 240, 2160);
             return;
         }
-        const int s = std::clamp(res_scale, 1, 4);
-        out_h = 240 * s;
-        if (aspect_mode == ASPECT_16_9) {
-            static constexpr int kWideW[4] = {426, 854, 1280, 1706};
-            out_w = kWideW[s - 1];
-        } else {
-            out_w = 320 * s;
+        switch (res_scale) {
+            case 1: out_h = 240;  out_w = wide ? 426  : 320;  return;
+            case 2: out_h = 480;  out_w = wide ? 854  : 640;  return;
+            case 3: out_h = 720;  out_w = wide ? 1280 : 960;  return;
+            case 4: out_h = 1080; out_w = wide ? 1920 : 1440; return;
+            case 6: out_h = 1440; out_w = wide ? 2560 : 1920; return;
+            case 7: out_h = 2160; out_w = wide ? 3840 : 2880; return;
+            default: out_h = 720; out_w = wide ? 1280 : 960;  return;
         }
-    }
-
-    int internal_height() const {
-        return 240 * std::clamp(res_scale, 1, 4);
-    }
-
-    int internal_width() const {
-        const int s = std::clamp(res_scale, 1, 4);
-        if (aspect_mode == ASPECT_16_9) {
-            static constexpr int kWideW[4] = {426, 854, 1280, 1706};
-            return kWideW[s - 1];
-        }
-        return 320 * s;
     }
 
     float target_aspect() const {
@@ -140,6 +141,7 @@ inline void save_settings(const Settings& s) {
     f << "fullscreen=" << (s.fullscreen ? 1 : 0) << "\n";
     f << "aspect_mode=" << s.aspect_mode << "\n";
     f << "res_scale=" << s.res_scale << "\n";
+    f << "msaa_4x=" << (s.msaa_4x ? 1 : 0) << "\n";
     f << "fps_mode=" << s.fps_mode << "\n";
     f << "tex_filter=" << s.tex_filter << "\n";
     f << "tex_detail=" << s.tex_detail << "\n";
@@ -149,6 +151,7 @@ inline void save_settings(const Settings& s) {
     f << "show_fps=" << (s.show_fps ? 1 : 0) << "\n";
     f << "dump_textures=" << (s.dump_textures ? 1 : 0) << "\n";
     f << "hd_textures=" << (s.hd_textures ? 1 : 0) << "\n";
+    f << "unlock_secrets=" << s.unlock_secrets << "\n";
 }
 
 inline void load_settings(Settings& s) {
@@ -163,7 +166,8 @@ inline void load_settings(Settings& s) {
         int v = std::atoi(line.substr(eq + 1).c_str());
         if (k == "fullscreen") s.fullscreen = (v != 0);
         else if (k == "aspect_mode") s.aspect_mode = (v == 1) ? ASPECT_4_3 : ASPECT_16_9;
-        else if (k == "res_scale") s.res_scale = std::clamp(v, 1, 5);
+        else if (k == "res_scale") s.res_scale = std::clamp(v, 1, 7);
+        else if (k == "msaa_4x") s.msaa_4x = (v != 0);
         else if (k == "fps_mode") s.fps_mode = std::clamp(v, 0, 1);
         else if (k == "tex_filter") s.tex_filter = std::clamp(v, 0, 1);
         else if (k == "tex_detail") s.tex_detail = std::clamp(v, 0, 2);
@@ -173,6 +177,7 @@ inline void load_settings(Settings& s) {
         else if (k == "show_fps") s.show_fps = (v != 0);
         else if (k == "dump_textures") s.dump_textures = (v != 0);
         else if (k == "hd_textures") s.hd_textures = (v != 0);
+        else if (k == "unlock_secrets") s.unlock_secrets = std::clamp(v, 0, 3);
     }
     g_settings_gen.fetch_add(1, std::memory_order_release);
 }
@@ -248,6 +253,7 @@ inline const uint8_t* glyph_5x7(char c) {
         case '<': { static constexpr uint8_t g[7]={0x02,0x04,0x08,0x10,0x08,0x04,0x02}; return g; }
         case '>': { static constexpr uint8_t g[7]={0x08,0x04,0x02,0x01,0x02,0x04,0x08}; return g; }
         case '\'': { static constexpr uint8_t g[7]={0x04,0x04,0x00,0x00,0x00,0x00,0x00}; return g; }
+        case '|': { static constexpr uint8_t g[7]={0x04,0x04,0x04,0x04,0x04,0x04,0x04}; return g; }
         default: return kBlank;
     }
 }
@@ -271,10 +277,32 @@ inline void draw_text_cb(const RectFn& fill_rect, int x, int y, int scale, const
 }
 
 struct MenuState {
-    static constexpr int kItemCount = 13;
+    static constexpr int kItemCount = 15;
     int selected = 0;
     uint32_t last_pad_nav_ms = 0;
     bool prev_toggle_btn = false;
+
+    static int cycle_res_scale(int cur, int dir) {
+        static constexpr int kOrder[7] = {1, 2, 3, 4, 6, 7, 5};
+        int idx = 6;
+        for (int i = 0; i < 7; ++i) {
+            if (kOrder[i] == cur) { idx = i; break; }
+        }
+        idx = (idx + (dir > 0 ? 1 : 6)) % 7;
+        return kOrder[idx];
+    }
+
+    static const char* res_scale_label(int v) {
+        switch (v) {
+            case 1: return "240P (1X N64)";
+            case 2: return "480P (2X)";
+            case 3: return "720P (3X HD)";
+            case 4: return "1080P (FHD)";
+            case 6: return "1440P (2K QHD)";
+            case 7: return "2160P (4K UHD)";
+            case 5: default: return "NATIVE (AUTO 4K)";
+        }
+    }
 
     void adjust(int dir, Settings& s, SDL_Window* win) {
         bool changed = true;
@@ -286,38 +314,44 @@ struct MenuState {
             case 1:  // Aspect Ratio (16:9 Widescreen / 4:3 Original)
                 s.aspect_mode = (s.aspect_mode + 1) % 2;
                 break;
-            case 2:  // Internal Resolution Scale (1..5)
-                s.res_scale = 1 + ((s.res_scale - 1 + (dir > 0 ? 1 : 4)) % 5);
+            case 2:  // Internal Resolution (up to 4K UHD + Native Auto 4K)
+                s.res_scale = cycle_res_scale(s.res_scale, dir);
                 break;
-            case 3:  // Frame Rate
+            case 3:  // Hardware 4x MSAA Anti-Aliasing
+                s.msaa_4x = !s.msaa_4x;
+                break;
+            case 4:  // Frame Rate
                 s.fps_mode = (s.fps_mode + 1) % 2;
                 break;
-            case 4:  // Texture Filtering
+            case 5:  // Texture Filtering
                 s.tex_filter = (s.tex_filter + 1) % 2;
                 break;
-            case 5:  // Texture Detail
+            case 6:  // Texture Detail
                 s.tex_detail = (s.tex_detail + (dir > 0 ? 1 : 2)) % 3;
                 break;
-            case 6:  // Arcade Color & Lighting
+            case 7:  // Arcade Color & Lighting
                 s.color_mode = (s.color_mode + (dir > 0 ? 1 : 2)) % 3;
                 break;
-            case 7:  // Distance Fog
+            case 8:  // Distance Fog
                 s.fog_mode = (s.fog_mode + (dir > 0 ? 1 : 2)) % 3;
                 break;
-            case 8:  // HD Texture Packs
+            case 9:  // Unlock Secrets (Hidden Cars & Tracks)
+                s.unlock_secrets = (s.unlock_secrets + (dir > 0 ? 1 : 3)) % 4;
+                break;
+            case 10: // HD Texture Packs
                 s.hd_textures = !s.hd_textures;
                 break;
-            case 9:  // Dump Textures
+            case 11: // Dump Textures
                 s.dump_textures = !s.dump_textures;
                 break;
-            case 10: // Show FPS
+            case 12: // Show FPS
                 s.show_fps = !s.show_fps;
                 break;
-            case 11: // Preset toggle
+            case 13: // Preset toggle
                 if (dir >= 0) s.apply_arcade_preset();
                 else s.apply_classic_preset();
                 break;
-            case 12: // Resume
+            case 14: // Resume
                 changed = false;
                 if (dir == 0) g_menu_open.store(false, std::memory_order_release);
                 break;
@@ -364,7 +398,7 @@ struct MenuState {
             return true;
         }
         if (key == SDLK_RETURN || key == SDLK_SPACE) {
-            if (selected == 12) {
+            if (selected == 14) {
                 g_menu_open.store(false, std::memory_order_release);
             } else {
                 adjust(+1, s, win);
@@ -405,7 +439,7 @@ struct MenuState {
         else if (dn) { selected = (selected + 1) % kItemCount; last_pad_nav_ms = now; }
         else if (lf) { adjust(-1, s, win); last_pad_nav_ms = now; }
         else if (rt) { adjust(+1, s, win); last_pad_nav_ms = now; }
-        else if (btn_a) { adjust(selected == 12 ? 0 : +1, s, win); last_pad_nav_ms = now; }
+        else if (btn_a) { adjust(selected == 14 ? 0 : +1, s, win); last_pad_nav_ms = now; }
         else if (btn_b) { g_menu_open.store(false, std::memory_order_release); last_pad_nav_ms = now; }
     }
 
@@ -414,9 +448,9 @@ struct MenuState {
 
         fill_rect(0, 0, win_w, win_h, 4, 8, 22, 165);
 
-        const int scale = std::clamp(win_h / 300, 1, 3);
-        const int panel_w = std::min(win_w - 24, 360 * scale);
-        const int row_h = 13 * scale;
+        const int scale = std::clamp(win_h / 320, 1, 6);
+        const int panel_w = std::min(win_w - 24, 380 * scale);
+        const int row_h = 12 * scale;
         const int panel_h = std::min(win_h - 24, (kItemCount + 5) * row_h);
         const int px = (win_w - panel_w) / 2;
         const int py = (win_h - panel_h) / 2;
@@ -431,26 +465,28 @@ struct MenuState {
 
         // Header bar
         fill_rect(px + b, py + b, panel_w - 2 * b, row_h + 4 * scale, 185, 28, 36, 255);
-        draw_text_cb(fill_rect, px + 10 * scale, py + 5 * scale, scale,
+        draw_text_cb(fill_rect, px + 10 * scale, py + 4 * scale, scale,
                      "CRUIS'N USA SETTINGS  [PAUSED]", SDL_Color{255, 235, 90, 255});
 
         static const char* kAspects[2] = {"16:9 WIDESCREEN", "4:3 ORIGINAL"};
-        static const char* kScales[5]  = {"1X (240P)", "2X (480P)", "3X (720P)", "4X (960P)", "NATIVE (GPU HD)"};
         static const char* kFps[2]     = {"SMOOTH 60 FPS", "ORIGINAL N64 (30)"};
-        static const char* kFilters[2] = {"BILINEAR", "NEAREST"};
-        static const char* kDetails[3] = {"ARCADE HD (2X)", "CRISP SHARP", "ORIGINAL N64"};
+        static const char* kFilters[2] = {"BILINEAR HD", "NEAREST"};
+        static const char* kDetails[3] = {"ARCADE HD (4X)", "CRISP (2X)", "ORIGINAL N64"};
         static const char* kColors[3]  = {"ARCADE VIVID", "BALANCED", "ORIGINAL N64"};
         static const char* kFog[3]     = {"ARCADE LIGHT", "ORIGINAL N64", "OFF"};
+        static const char* kUnlocks[4] = {"OFF (DEFAULT)", "ALL (CARS+TRACKS)", "SECRET CARS ONLY", "SECRET TRACKS ONLY"};
 
         const char* labels[kItemCount] = {
             "DISPLAY MODE",
             "ASPECT RATIO",
             "RESOLUTION",
+            "ANTI-ALIASING",
             "FRAME RATE",
             "TEX FILTERING",
             "TEX DETAIL",
             "ARCADE COLOR",
             "DISTANCE FOG",
+            "UNLOCK SECRETS",
             "HD TEX PACKS",
             "DUMP TEXTURES",
             "SHOW FPS",
@@ -460,12 +496,14 @@ struct MenuState {
         const char* vals[kItemCount] = {
             s.fullscreen ? "FULLSCREEN" : "WINDOWED",
             kAspects[std::clamp(s.aspect_mode, 0, 1)],
-            kScales[std::clamp(s.res_scale - 1, 0, 4)],
+            res_scale_label(s.res_scale),
+            s.msaa_4x ? "4X MSAA (SMOOTH)" : "OFF",
             kFps[std::clamp(s.fps_mode, 0, 1)],
             kFilters[std::clamp(s.tex_filter, 0, 1)],
             kDetails[std::clamp(s.tex_detail, 0, 2)],
             kColors[std::clamp(s.color_mode, 0, 2)],
             kFog[std::clamp(s.fog_mode, 0, 2)],
+            kUnlocks[std::clamp(s.unlock_secrets, 0, 3)],
             s.hd_textures ? "ON (TEXTURES/)" : "OFF",
             s.dump_textures ? "ON (DUMP/)" : "OFF",
             s.show_fps ? "ON" : "OFF",
@@ -473,7 +511,7 @@ struct MenuState {
             "PRESS ESC / ENTER",
         };
 
-        const int list_y = py + row_h + 10 * scale;
+        const int list_y = py + row_h + 9 * scale;
         for (int i = 0; i < kItemCount; ++i) {
             const int ry = list_y + i * row_h;
             const bool sel = (i == selected);
@@ -483,7 +521,7 @@ struct MenuState {
             const SDL_Color lcol = sel ? SDL_Color{12, 16, 36, 255} : SDL_Color{220, 232, 255, 255};
             const SDL_Color vcol = sel ? SDL_Color{12, 16, 36, 255} : SDL_Color{255, 220, 95, 255};
             draw_text_cb(fill_rect, px + 12 * scale, ry, scale, labels[i], lcol);
-            draw_text_cb(fill_rect, px + 146 * scale, ry, scale, vals[i], vcol);
+            draw_text_cb(fill_rect, px + 152 * scale, ry, scale, vals[i], vcol);
         }
 
         const int foot_y = py + panel_h - row_h - 4 * scale;
