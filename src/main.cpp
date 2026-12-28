@@ -2263,6 +2263,8 @@ static std::atomic<int>  g_menu_hint_screen{0};  // 0=none, 1=Car Select, 2=Trac
 static void apply_menu_secret_unlocks(uint8_t* rdram) {
     static bool upgrades_boosted = false;
     static int32_t saved_car_levels[7] = {0, 0, 0, 0, 0, 0, 0};
+    static bool tracks_boosted = false;
+    static uint32_t saved_track_mask = 0u;
 
     const uint32_t cur_cb = (g_active_overlay_seg == 3)
         ? (uint32_t)MEM_W(0, E9_BIND_A992E97CF17029CEDCF8) : 0u;
@@ -2296,6 +2298,24 @@ static void apply_menu_secret_unlocks(uint8_t* rdram) {
         upgrades_boosted = false;
     }
 
+    // Unlock all 14 tracks (bits 0..13 = 0x3FFF: all career-locked + all 4 secret tracks)
+    // ONLY while on Track Select so every track is bright, selectable, and playable, then
+    // restore the real career bitmask immediately on exit (100% save-safe!).
+    if (on_track_select && allow_tracks) {
+        if (!tracks_boosted) {
+            saved_track_mask = (uint32_t)MEM_W(0, 0x80150590u);
+            tracks_boosted = true;
+        }
+        MEM_W(0, 0x80150590u) = 0x00003FFFu;
+        MEM_W(0, 0x8004722Cu) = 0x00003FFFu;
+    } else if (tracks_boosted) {
+        MEM_W(0, 0x80150590u) = (int32_t)saved_track_mask;
+        if (g_active_overlay_seg == 3) {
+            MEM_W(0, 0x8004722Cu) = (int32_t)saved_track_mask;
+        }
+        tracks_boosted = false;
+    }
+
     if (g_active_overlay_seg != 3) return;
 
     const bool show_secret_cars   = allow_cars && g_secret_cars_page.load(std::memory_order_relaxed);
@@ -2312,13 +2332,15 @@ static void apply_menu_secret_unlocks(uint8_t* rdram) {
         MEM_B(3, 0x800421CCu) = 3;                         // '63 Muscle Car
     }
 
-    // 2. Secret Tracks table at 0x800411F8 (12 x 28-byte slots): verify invariant secret IDs {11, 1, 0}
+    // 2. Secret Tracks table at 0x800411F8 (12 x 28-byte slots): verify invariant secret IDs {11, 1, 0, 13}
     if ((uint32_t)MEM_W(0 * 28 + 8, 0x800411F8u) == 11u &&
         (uint32_t)MEM_W(3 * 28 + 8, 0x800411F8u) == 1u &&
-        (uint32_t)MEM_W(6 * 28 + 8, 0x800411F8u) == 0u) {
-        MEM_W(0 * 28 + 4, 0x800411F8u) = show_secret_tracks ? 11 : 4;  // Indiana <-> US 101
-        MEM_W(3 * 28 + 4, 0x800411F8u) = show_secret_tracks ? 1  : 8;  // Chicago <-> Golden Gate Park
-        MEM_W(6 * 28 + 4, 0x800411F8u) = show_secret_tracks ? 0  : 2;  // Washington D.C. <-> San Francisco
+        (uint32_t)MEM_W(6 * 28 + 8, 0x800411F8u) == 0u &&
+        (uint32_t)MEM_W(9 * 28 + 8, 0x800411F8u) == 13u) {
+        MEM_W(0 * 28 + 4, 0x800411F8u) = show_secret_tracks ? 11 : 4;  // Indiana <-> Beverly Hills
+        MEM_W(3 * 28 + 4, 0x800411F8u) = show_secret_tracks ? 1  : 8;  // San Francisco <-> Grand Canyon
+        MEM_W(6 * 28 + 4, 0x800411F8u) = show_secret_tracks ? 0  : 2;  // Golden Gate Park <-> US 101
+        MEM_W(9 * 28 + 4, 0x800411F8u) = show_secret_tracks ? 13 : 6;  // Washington D.C. <-> Death Valley
     }
 }
 
@@ -3286,8 +3308,8 @@ int main(int argc, char** argv) {
                         ? "[SECRET CARS: JEEP/BUS/POLICE]  UP/DN: PAINT+UPGRADE (LV 1-4)  TAB/LB: NORMAL CARS"
                         : "UP/DN: PAINT+UPGRADE (BLUE CAR / LV 1-4)   TAB/LB: SECRET CARS (JEEP/BUS/POLICE)")
                     : (active_sec
-                        ? "[SECRET TRACKS: INDIANA / CHICAGO / WASHINGTON DC]   TAB/LB: NORMAL TRACKS"
-                        : "TAB / LB: SWITCH TO SECRET TRACKS (INDIANA / CHICAGO / WASHINGTON DC)");
+                        ? "[SECRET: GOLDEN GATE/SAN FRAN/INDIANA/WASH DC]  TAB/LB: NORMAL TRACKS"
+                        : "ALL 14 TRACKS UNLOCKED!  TAB/LB: SECRET TRACKS (GOLD GATE/SF/INDIANA/DC)");
                 const int tw = (int)std::strlen(msg) * 6 * sc + 16 * sc;
                 const int th = 7 * sc + 10 * sc;
                 const int bx = std::max(4, (win_w - tw) / 2);
