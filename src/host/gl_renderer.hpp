@@ -797,7 +797,7 @@ in vec4 v_col;
 uniform sampler2D u_tex;
 uniform ivec4 u_tex_info;   // (w, h, scale, bilinear)
 uniform ivec4 u_wrap;       // (cms, cmt, masks, maskt)
-uniform ivec4 u_tex_extra;  // (max_lod, tex_detail, is_cutout, unused)
+uniform ivec4 u_tex_extra;  // (max_lod, tex_detail, is_cutout, is_racing)
 uniform ivec4 u_cc0_rgb;    // (a0, b0, c0, d0)
 uniform ivec4 u_cc0_a;      // (Aa0, Ab0, Ac0, Ad0)
 uniform ivec4 u_cc1_rgb;    // (a1, b1, c1, d1)
@@ -942,6 +942,7 @@ vec4 sample_n64_tex(vec2 uv_nat) {
     int max_lod = u_tex_extra.x;
     int detail = u_tex_extra.y;
     bool is_cutout_tex = (u_tex_extra.z != 0);
+    bool is_racing = (u_tex_extra.w != 0);
     vec2 uv = uv_nat * float(sc);
 
     if (u_tex_info.w == 0) {
@@ -959,9 +960,8 @@ vec4 sample_n64_tex(vec2 uv_nat) {
     float major_ax = max(len_x, len_y);
     float minor_ax = min(len_x, len_y);
 
-    // Minification path for 3D world (distant trees, mountains, roads):
-    // True N64-wrapping Trilinear + 4-tap Anisotropic filtering across the 4x mip chain!
-    if (major_ax > 1.35 && u_flags2.w == 0 && max_lod > 0) {
+    // Minification path ONLY for active 3D racing world (never blur Track Select / menu cards!)
+    if (is_racing && major_ax > 1.50 && u_flags2.w == 0 && max_lod > 0) {
         float eff_ax = max(minor_ax, major_ax * 0.25);
         float lod_f = clamp(log2(max(eff_ax, 1.0)) - 0.35, 0.0, float(max_lod));
         vec4 res;
@@ -981,10 +981,17 @@ vec4 sample_n64_tex(vec2 uv_nat) {
         return res;
     }
 
-    // Magnification & 2D Sprite path (1080p, 1440p, 4K UHD):
+    // Seamless sky / opaque 2D tile backdrop path:
+    // Use clean level-0 bilinear on opaque TEXRECTs (zero sky tile stripes in ALL resolutions/modes!)
+    if (u_flags2.w != 0 && !is_cutout_tex) {
+        return sample_bilinear_lod(uv, 0, sc);
+    }
+
+    // Magnification & Cutout Sprite / Menu path (1080p, 1440p, 4K UHD):
     vec4 res;
     if (detail != 2 && tw >= 4 && th >= 4) {
-        bool sprite_pop = (detail == 0) && (u_flags2.w != 0 || is_cutout_tex);
+        // Photo clarity pop ONLY on cutout sprites (Start/Finish Ladies, signs, HUD icons — never skies!)
+        bool sprite_pop = (detail == 0) && is_cutout_tex;
         res = sample_bicubic_clean(uv, tw, th, sc, sprite_pop);
     } else {
         res = sample_bilinear_lod(uv, 0, sc);
@@ -1483,7 +1490,7 @@ void main() {
                 glBindTexture(GL_TEXTURE_2D, bound_tex);
                 fn::Uniform4i(loc_tex_info, tw, th, tsc, bilinear);
                 fn::Uniform4i(loc_wrap, cmd.cms, cmd.cmt, cmd.masks, cmd.maskt);
-                fn::Uniform4i(loc_tex_extra, max_lod, cfg.tex_detail, cmd.is_cutout, 0);
+                fn::Uniform4i(loc_tex_extra, max_lod, cfg.tex_detail, cmd.is_cutout, frame.is_racing ? 1 : 0);
 
                 fn::Uniform4i(loc_cc0_rgb, cmd.cc_a0, cmd.cc_b0, cmd.cc_c0, cmd.cc_d0);
                 fn::Uniform4i(loc_cc0_a, cmd.cc_Aa0, cmd.cc_Ab0, cmd.cc_Ac0, cmd.cc_Ad0);

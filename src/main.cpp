@@ -2254,33 +2254,71 @@ static void execute_fast3d_dl(uint8_t* rdram, uint32_t dl_vram, int depth) {
 extern "C" void stage99z4_audio_close();
 extern "C" void stage99z4_audio_set_paused(bool paused);
 
-// Save-safe in-RAM Secret Cars (ATV/Jeep, School Bus, Police Car) and Secret Tracks
-// (Indiana, Chicago, Washington D.C.) toggle on Segment 3 menus.
-// Never touches EEPROM or Controller Pak bytes!
+// Save-safe live Secret Cars, All 4 Paint/Upgrade Levels (including Blue Car!), and
+// All 14 Tracks switcher on Segment 3 menus. Never touches EEPROM or Controller Pak bytes!
+static std::atomic<bool> g_secret_cars_page{false};
+static std::atomic<bool> g_secret_tracks_page{false};
+static std::atomic<int>  g_menu_hint_screen{0};  // 0=none, 1=Car Select, 2=Track Select
+
 static void apply_menu_secret_unlocks(uint8_t* rdram) {
-    if (g_active_overlay_seg != 3) return;
+    static bool upgrades_boosted = false;
+    static int32_t saved_car_levels[7] = {0, 0, 0, 0, 0, 0, 0};
+
+    const uint32_t cur_cb = (g_active_overlay_seg == 3)
+        ? (uint32_t)MEM_W(0, E9_BIND_A992E97CF17029CEDCF8) : 0u;
+    const bool on_car_select   = (g_active_overlay_seg == 3 && cur_cb == 0x8002BDE8u);
+    const bool on_track_select = (g_active_overlay_seg == 3 && cur_cb == 0x80029D6Cu);
+
     const int mode = qol::g_settings.unlock_secrets;
-    const bool want_cars   = (mode == qol::UNLOCK_ALL || mode == qol::UNLOCK_CARS_ONLY);
-    const bool want_tracks = (mode == qol::UNLOCK_ALL || mode == qol::UNLOCK_TRACKS_ONLY);
+    const bool allow_cars   = (mode == qol::UNLOCK_ALL || mode == qol::UNLOCK_CARS_ONLY);
+    const bool allow_tracks = (mode == qol::UNLOCK_ALL || mode == qol::UNLOCK_TRACKS_ONLY);
+
+    if (on_car_select && allow_cars) g_menu_hint_screen.store(1, std::memory_order_relaxed);
+    else if (on_track_select && allow_tracks) g_menu_hint_screen.store(2, std::memory_order_relaxed);
+    else g_menu_hint_screen.store(0, std::memory_order_relaxed);
+
+    // Unlock all 4 paint/upgrade levels (0..3, including Blue car & Level 5 upgrades!) ONLY
+    // while on Car Select, then restore real career values immediately on exit (100% save-safe!).
+    if (on_car_select && allow_cars) {
+        if (!upgrades_boosted) {
+            for (int i = 0; i < 7; ++i) {
+                saved_car_levels[i] = MEM_W(i * 4, 0x8015056Cu);
+            }
+            upgrades_boosted = true;
+        }
+        for (int i = 0; i < 7; ++i) {
+            MEM_W(i * 4, 0x8015056Cu) = 3;
+        }
+    } else if (upgrades_boosted) {
+        for (int i = 0; i < 7; ++i) {
+            MEM_W(i * 4, 0x8015056Cu) = saved_car_levels[i];
+        }
+        upgrades_boosted = false;
+    }
+
+    if (g_active_overlay_seg != 3) return;
+
+    const bool show_secret_cars   = allow_cars && g_secret_cars_page.load(std::memory_order_relaxed);
+    const bool show_secret_tracks = allow_tracks && g_secret_tracks_page.load(std::memory_order_relaxed);
 
     // 1. Secret Cars table at 0x800421CC: verify invariant row 1 == {4, 5, 6, 0} before touching row 0
     if ((uint8_t)MEM_BU(4, 0x800421CCu) == 4 &&
         (uint8_t)MEM_BU(5, 0x800421CCu) == 5 &&
         (uint8_t)MEM_BU(6, 0x800421CCu) == 6 &&
         (uint8_t)MEM_BU(7, 0x800421CCu) == 0) {
-        MEM_B(0, 0x800421CCu) = want_cars ? 4 : 0;  // ATV / Jeep <-> La Bomba
-        MEM_B(1, 0x800421CCu) = want_cars ? 5 : 1;  // School Bus <-> Devastator VI
-        MEM_B(2, 0x800421CCu) = want_cars ? 6 : 2;  // Police Car <-> Italia P69
-        MEM_B(3, 0x800421CCu) = 3;                  // '63 Muscle Car
+        MEM_B(0, 0x800421CCu) = show_secret_cars ? 4 : 0;  // ATV / Jeep <-> La Bomba
+        MEM_B(1, 0x800421CCu) = show_secret_cars ? 5 : 1;  // School Bus <-> Devastator VI
+        MEM_B(2, 0x800421CCu) = show_secret_cars ? 6 : 2;  // Police Car <-> Italia P69
+        MEM_B(3, 0x800421CCu) = 3;                         // '63 Muscle Car
     }
 
     // 2. Secret Tracks table at 0x800411F8 (12 x 28-byte slots): verify invariant secret IDs {11, 1, 0}
     if ((uint32_t)MEM_W(0 * 28 + 8, 0x800411F8u) == 11u &&
         (uint32_t)MEM_W(3 * 28 + 8, 0x800411F8u) == 1u &&
         (uint32_t)MEM_W(6 * 28 + 8, 0x800411F8u) == 0u) {
-        MEM_W(0 * 28 + 4, 0x800411F8u) = want_tracks ? 11 : 4;  // Indiana <-> US 101
-        MEM_W(3 * 28 + 4, 0x800411F8u) = want_tracks ? 1  : 8;  // Chicago <-> Golden Gate Park
-        MEM_W(6 * 28 + 4, 0x800411F8u) = want_tracks ? 0  : 2;  // Washington D.C. <-> San Francisco
+        MEM_W(0 * 28 + 4, 0x800411F8u) = show_secret_tracks ? 11 : 4;  // Indiana <-> US 101
+        MEM_W(3 * 28 + 4, 0x800411F8u) = show_secret_tracks ? 1  : 8;  // Chicago <-> Golden Gate Park
+        MEM_W(6 * 28 + 4, 0x800411F8u) = show_secret_tracks ? 0  : 2;  // Washington D.C. <-> San Francisco
     }
 }
 
@@ -3026,7 +3064,13 @@ int main(int argc, char** argv) {
             if (event.type == SDL_QUIT) {
                 g_running = false;
             } else if (event.type == SDL_KEYDOWN) {
-                qol::g_menu.handle_key(event.key.keysym.sym, (SDL_Keymod)event.key.keysym.mod, qol::g_settings, window);
+                bool handled = qol::g_menu.handle_key(event.key.keysym.sym, (SDL_Keymod)event.key.keysym.mod, qol::g_settings, window);
+                if (!handled && !event.key.repeat &&
+                    (event.key.keysym.sym == SDLK_TAB || event.key.keysym.sym == SDLK_LSHIFT || event.key.keysym.sym == SDLK_RSHIFT)) {
+                    int hs = g_menu_hint_screen.load(std::memory_order_relaxed);
+                    if (hs == 1) g_secret_cars_page.store(!g_secret_cars_page.load(std::memory_order_relaxed), std::memory_order_relaxed);
+                    else if (hs == 2) g_secret_tracks_page.store(!g_secret_tracks_page.load(std::memory_order_relaxed), std::memory_order_relaxed);
+                }
             }
         }
         qol::g_menu.poll_gamepad(controller, qol::g_settings, window);
@@ -3102,6 +3146,14 @@ int main(int argc, char** argv) {
             p.start=SDL_GameControllerGetButton(controller,SDL_CONTROLLER_BUTTON_START);
             p.back=SDL_GameControllerGetButton(controller,SDL_CONTROLLER_BUTTON_BACK);
             const bool race=g_active_overlay_seg==2;
+            static bool prev_pad_secret_btn = false;
+            const bool pad_secret_btn = (!race && (p.lb || p.rb));
+            if (pad_secret_btn && !prev_pad_secret_btn) {
+                int hs = g_menu_hint_screen.load(std::memory_order_relaxed);
+                if (hs == 1) g_secret_cars_page.store(!g_secret_cars_page.load(std::memory_order_relaxed), std::memory_order_relaxed);
+                else if (hs == 2) g_secret_tracks_page.store(!g_secret_tracks_page.load(std::memory_order_relaxed), std::memory_order_relaxed);
+            }
+            prev_pad_secret_btn = pad_secret_btn;
             uint16_t gas=0,brake=0;
             if(race){gas=(uint16_t)(*(int32_t*)&rdram[0x0014E360]);brake=(uint16_t)(*(int32_t*)&rdram[0x0014E370]);}
             const auto mapped=cusa100pad::map(p,race,gas,brake);
@@ -3119,6 +3171,14 @@ int main(int argc, char** argv) {
         if(!pad_ok)special_prev=0;
         if(pad_ok){
             const bool race=g_active_overlay_seg==2;
+            static bool prev_xpad_secret_btn = false;
+            const bool xpad_secret_btn = (!race && ((xpad.buttons & 0x0300u) != 0));
+            if (xpad_secret_btn && !prev_xpad_secret_btn) {
+                int hs = g_menu_hint_screen.load(std::memory_order_relaxed);
+                if (hs == 1) g_secret_cars_page.store(!g_secret_cars_page.load(std::memory_order_relaxed), std::memory_order_relaxed);
+                else if (hs == 2) g_secret_tracks_page.store(!g_secret_tracks_page.load(std::memory_order_relaxed), std::memory_order_relaxed);
+            }
+            prev_xpad_secret_btn = xpad_secret_btn;
             uint16_t gas=0,brake=0;
             if(race){gas=(uint16_t)(*(int32_t*)&rdram[0x0014E360]);brake=(uint16_t)(*(int32_t*)&rdram[0x0014E370]);}
             auto g=stage99v::map(xpad,race,gas,brake);
@@ -3213,6 +3273,28 @@ int main(int argc, char** argv) {
             std::snprintf(badge, sizeof(badge), "%u FPS  %dx%d  %s", fps_val, fb_w, fb_h, mode_tag);
             fill_cb(8, 8, (int)std::strlen(badge) * 12 + 12, 22, 0, 0, 0, 150);
             qol::draw_text_cb(fill_cb, 14, 12, 2, badge, SDL_Color{255, 230, 80, 255});
+        }
+        if (!menu_active) {
+            const int hs = g_menu_hint_screen.load(std::memory_order_relaxed);
+            if (hs == 1 || hs == 2) {
+                const int sc = std::clamp(win_h / 420, 1, 4);
+                const bool active_sec = (hs == 1)
+                    ? g_secret_cars_page.load(std::memory_order_relaxed)
+                    : g_secret_tracks_page.load(std::memory_order_relaxed);
+                const char* msg = (hs == 1)
+                    ? (active_sec
+                        ? "[SECRET CARS: JEEP/BUS/POLICE]  UP/DN: PAINT+UPGRADE (LV 1-4)  TAB/LB: NORMAL CARS"
+                        : "UP/DN: PAINT+UPGRADE (BLUE CAR / LV 1-4)   TAB/LB: SECRET CARS (JEEP/BUS/POLICE)")
+                    : (active_sec
+                        ? "[SECRET TRACKS: INDIANA / CHICAGO / WASHINGTON DC]   TAB/LB: NORMAL TRACKS"
+                        : "TAB / LB: SWITCH TO SECRET TRACKS (INDIANA / CHICAGO / WASHINGTON DC)");
+                const int tw = (int)std::strlen(msg) * 6 * sc + 16 * sc;
+                const int th = 7 * sc + 10 * sc;
+                const int bx = std::max(4, (win_w - tw) / 2);
+                const int by = std::max(4, win_h - th - 6 * sc);
+                fill_cb(bx, by, std::min(tw, win_w - 8), th, active_sec ? 140 : 12, active_sec ? 32 : 24, active_sec ? 24 : 58, 205);
+                qol::draw_text_cb(fill_cb, bx + 8 * sc, by + 5 * sc, sc, msg, SDL_Color{255, 235, 95, 255});
+            }
         }
         qol::g_menu.render_cb(fill_cb, win_w, win_h, qol::g_settings);
         gl_renderer.flush_ui(win_w, win_h);

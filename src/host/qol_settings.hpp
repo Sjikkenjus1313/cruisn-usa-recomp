@@ -296,11 +296,11 @@ struct MenuState {
         switch (v) {
             case 1: return "240P (1X N64)";
             case 2: return "480P (2X)";
-            case 3: return "720P (3X HD)";
-            case 4: return "1080P (FHD)";
+            case 3: return "720P (HD)";
+            case 4: return "1080P (FULL HD)";
             case 6: return "1440P (2K QHD)";
             case 7: return "2160P (4K UHD)";
-            case 5: default: return "NATIVE (AUTO 4K)";
+            case 5: default: return "NATIVE (AUTO)";
         }
     }
 
@@ -471,10 +471,10 @@ struct MenuState {
         static const char* kAspects[2] = {"16:9 WIDESCREEN", "4:3 ORIGINAL"};
         static const char* kFps[2]     = {"SMOOTH 60 FPS", "ORIGINAL N64 (30)"};
         static const char* kFilters[2] = {"BILINEAR HD", "NEAREST"};
-        static const char* kDetails[3] = {"ARCADE HD (4X)", "CRISP (2X)", "ORIGINAL N64"};
+        static const char* kDetails[3] = {"HD SMOOTH (4X)", "HD CRISP (2X)", "ORIGINAL N64 (1X)"};
         static const char* kColors[3]  = {"ARCADE VIVID", "BALANCED", "ORIGINAL N64"};
         static const char* kFog[3]     = {"ARCADE LIGHT", "ORIGINAL N64", "OFF"};
-        static const char* kUnlocks[4] = {"OFF (DEFAULT)", "ALL (CARS+TRACKS)", "SECRET CARS ONLY", "SECRET TRACKS ONLY"};
+        static const char* kUnlocks[4] = {"OFF (DEFAULT)", "ALL (CARS+UPG+TRK)", "CARS + UPGRADES", "SECRET TRACKS"};
 
         const char* labels[kItemCount] = {
             "DISPLAY MODE",
