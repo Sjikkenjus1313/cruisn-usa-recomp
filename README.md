@@ -1,4 +1,4 @@
-# Cruis'n USA Recomp (v1.0.0)
+# Cruis'n USA Recomp (v1.0.1)
 
 An unofficial native PC static recompilation of **Cruis'n USA** (Nintendo 64, USA Rev 2 / v1.2) for **Windows (x64)** and **Linux (x64)** — built with [N64Recomp](https://github.com/N64Recomp/N64Recomp), OpenGL 3.3, SDL2, and Mupen64Plus RSP-HLE audio.
 
@@ -16,8 +16,8 @@ An unofficial native PC static recompilation of **Cruis'n USA** (Nintendo 64, US
 ## Quick Start (Plug & Play — No Compiling Required!)
 
 1. Download the portable archive for your OS from [GitHub Releases](https://github.com/Sjikkenjus1313/cruisn-usa-recomp/releases/latest):
-   - **Windows (x64):** `cruisn-usa-recomp-v1.0.0-windows-x64.zip`
-   - **Linux (x64):** `cruisn-usa-recomp-v1.0.0-linux-x64.tar.gz`
+   - **Windows (x64):** `cruisn-usa-recomp-v1.0.1-windows-x64.zip`
+   - **Linux (x64):** `cruisn-usa-recomp-v1.0.1-linux-x64.tar.gz`
 2. Extract the archive anywhere on your PC.
 3. Copy your own **legally obtained** **Cruis'n USA (USA) (Rev 2 / v1.2)** ROM into the **`rom/`** folder inside the extracted directory:
    - Supports **`.z64`**, **`.v64`**, and **`.n64`** automatically (any filename — byte order is detected automatically!).
@@ -49,6 +49,8 @@ Saves (Controller Pak `.mpk` and cartridge EEPROM `.eep`) are stored automatical
     - **All Tracks (14):** Unlocks all 14 tracks on Track Select (including every career-locked track + `TAB`/`LB` switch for **Golden Gate Park**, **San Francisco**, **Indiana**, and **Washington D.C.**).
     - **Faster Cars (LV 1–4):** Unlocks all 4 paint jobs & speed upgrade tiers via **UP / DOWN** on Car Select.
     - **Secret Vehicles:** Enables **TAB / Shift / LB / RB** on Car Select to drive the **All Terrain Vehicle (Buggy)**, **School Bus**, and **Police Car** — with their official names, spec sheets, and all 4 paint/speed upgrades!
+- **Full Gamepad & USB Joystick Support:**
+  - Plug-and-play hot-plug support for **Xbox / XInput**, **PlayStation**, **Switch Pro**, **8BitDo**, and **generic USB Joysticks / Arcade Fightsticks** (analog stick, D-pad/hat, triggers, and buttons).
 - **Authentic Audio & Full Career Persistence:**
   - Full original music, announcer, engine, and SFX via Mupen64Plus RSP-HLE, plus full Controller Pak & EEPROM career saving.
 

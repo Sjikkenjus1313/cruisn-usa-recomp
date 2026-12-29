@@ -2,6 +2,7 @@
 #include "controller100.hpp"
 #include "release_output.hpp"
 #include "qol_settings.hpp"
+#include "cruisn_icon_rgba.hpp"
 #include "hd_graphics.hpp"
 #include "gl_renderer.hpp"
 #include <SDL.h>
@@ -3029,7 +3030,7 @@ int main(int argc, char** argv) {
 
     qol::load_settings(qol::g_settings);
 
-    if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMECONTROLLER | SDL_INIT_TIMER) < 0) {
+    if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMECONTROLLER | SDL_INIT_JOYSTICK | SDL_INIT_TIMER) < 0) {
         return release_startup_error("SDL_Init",SDL_GetError());
     }
 
@@ -3047,6 +3048,16 @@ int main(int argc, char** argv) {
     SDL_Window* window = SDL_CreateWindow("Cruis'n USA Recomp (Esc/F1: Settings | Alt+Enter: Fullscreen)",
         SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, init_w, init_h, win_flags);
     if(!window)return release_startup_error("SDL_CreateWindow",SDL_GetError());
+    {
+        SDL_Surface* icon_surf = SDL_CreateRGBSurfaceFrom(
+            const_cast<uint32_t*>(cruisn_icon::kPixelsRGBA),
+            cruisn_icon::kWidth, cruisn_icon::kHeight, 32, cruisn_icon::kWidth * 4,
+            0x000000FFu, 0x0000FF00u, 0x00FF0000u, 0xFF000000u);
+        if (icon_surf) {
+            SDL_SetWindowIcon(window, icon_surf);
+            SDL_FreeSurface(icon_surf);
+        }
+    }
 
     SDL_GLContext gl_ctx = SDL_GL_CreateContext(window);
     if (!gl_ctx) {
@@ -3062,12 +3073,34 @@ int main(int argc, char** argv) {
     }
 
     SDL_GameController* controller = nullptr;
-    for (int i = 0; i < SDL_NumJoysticks(); ++i) {
-        if (SDL_IsGameController(i)) {
-            controller = SDL_GameControllerOpen(i);
-            if (controller) break;
+    SDL_Joystick* joystick = nullptr;
+    auto open_best_pad = [&]() {
+        if (controller && !SDL_GameControllerGetAttached(controller)) {
+            SDL_GameControllerClose(controller);
+            controller = nullptr;
         }
-    }
+        if (joystick && !SDL_JoystickGetAttached(joystick)) {
+            SDL_JoystickClose(joystick);
+            joystick = nullptr;
+        }
+        if (!controller) {
+            for (int i = 0; i < SDL_NumJoysticks(); ++i) {
+                if (SDL_IsGameController(i)) {
+                    controller = SDL_GameControllerOpen(i);
+                    if (controller) break;
+                }
+            }
+        }
+        if (!controller && !joystick) {
+            for (int i = 0; i < SDL_NumJoysticks(); ++i) {
+                if (!SDL_IsGameController(i)) {
+                    joystick = SDL_JoystickOpen(i);
+                    if (joystick) break;
+                }
+            }
+        }
+    };
+    open_best_pad();
 
     std::vector<uint8_t> rdram;
     try{rdram.resize(0x40000000ULL,0);}catch(const std::exception& e){return release_startup_error("Guest memory",e.what());}
@@ -3103,6 +3136,9 @@ int main(int argc, char** argv) {
         while (SDL_PollEvent(&event)) {
             if (event.type == SDL_QUIT) {
                 g_running = false;
+            } else if (event.type == SDL_CONTROLLERDEVICEADDED || event.type == SDL_CONTROLLERDEVICEREMOVED ||
+                       event.type == SDL_JOYDEVICEADDED || event.type == SDL_JOYDEVICEREMOVED) {
+                open_best_pad();
             } else if (event.type == SDL_KEYDOWN) {
                 bool handled = qol::g_menu.handle_key(event.key.keysym.sym, (SDL_Keymod)event.key.keysym.mod, qol::g_settings, window);
                 if (!handled && !event.key.repeat &&
@@ -3113,7 +3149,11 @@ int main(int argc, char** argv) {
                 }
             }
         }
-        qol::g_menu.poll_gamepad(controller, qol::g_settings, window);
+        if (controller && SDL_GameControllerGetAttached(controller)) {
+            qol::g_menu.poll_gamepad(controller, qol::g_settings, window);
+        } else if (joystick && SDL_JoystickGetAttached(joystick)) {
+            qol::g_menu.poll_joystick(joystick, qol::g_settings, window);
+        }
         if (qol::g_quit_requested.load(std::memory_order_acquire)) {
             g_running = false;
         }
@@ -3175,6 +3215,10 @@ int main(int argc, char** argv) {
             cusa100pad::Input p{};
             p.lx=SDL_GameControllerGetAxis(controller,SDL_CONTROLLER_AXIS_LEFTX);
             p.ly=SDL_GameControllerGetAxis(controller,SDL_CONTROLLER_AXIS_LEFTY);
+            if (SDL_GameControllerGetButton(controller,SDL_CONTROLLER_BUTTON_DPAD_LEFT))  p.lx = -32767;
+            if (SDL_GameControllerGetButton(controller,SDL_CONTROLLER_BUTTON_DPAD_RIGHT)) p.lx =  32767;
+            if (SDL_GameControllerGetButton(controller,SDL_CONTROLLER_BUTTON_DPAD_UP))    p.ly = -32767;
+            if (SDL_GameControllerGetButton(controller,SDL_CONTROLLER_BUTTON_DPAD_DOWN))  p.ly =  32767;
             p.lt=SDL_GameControllerGetAxis(controller,SDL_CONTROLLER_AXIS_TRIGGERLEFT);
             p.rt=SDL_GameControllerGetAxis(controller,SDL_CONTROLLER_AXIS_TRIGGERRIGHT);
             p.a=SDL_GameControllerGetButton(controller,SDL_CONTROLLER_BUTTON_A);
@@ -3201,6 +3245,44 @@ int main(int argc, char** argv) {
             static unsigned last=0;
             const unsigned special=race?(unsigned(p.y)|unsigned(p.b)<<1|unsigned(p.rb)<<2|unsigned(p.lb)<<3|unsigned(p.rt>4000)<<4|unsigned(p.lt>4000)<<5|unsigned(p.back)<<6):0;
             if(special!=last){std::printf("[Stage100C3B Controller] race=%d special=%02x mapped=%04x combined=%04x\n",int(race),special,unsigned(mapped.buttons),unsigned(buttons));last=special;}
+        } else if (!menu_active && joystick && SDL_JoystickGetAttached(joystick) && (SDL_GetWindowFlags(window)&SDL_WINDOW_INPUT_FOCUS)) {
+            // Generic USB Joystick / Arcade Stick / Steering Wheel fallback
+            cusa100pad::Input p{};
+            const int naxes = SDL_JoystickNumAxes(joystick);
+            const int nbtns = SDL_JoystickNumButtons(joystick);
+            auto jbtn = [&](int idx) -> bool { return idx < nbtns && SDL_JoystickGetButton(joystick, idx) != 0; };
+            if (naxes > 0) p.lx = SDL_JoystickGetAxis(joystick, 0);
+            if (naxes > 1) p.ly = SDL_JoystickGetAxis(joystick, 1);
+            if (SDL_JoystickNumHats(joystick) > 0) {
+                const uint8_t hat = SDL_JoystickGetHat(joystick, 0);
+                if (hat & SDL_HAT_LEFT)  p.lx = -32767;
+                if (hat & SDL_HAT_RIGHT) p.lx =  32767;
+                if (hat & SDL_HAT_UP)    p.ly = -32767;
+                if (hat & SDL_HAT_DOWN)  p.ly =  32767;
+            }
+            p.a     = jbtn(0);
+            p.b     = jbtn(1);
+            p.x     = jbtn(2);
+            p.y     = jbtn(3);
+            p.lb    = jbtn(4);
+            p.rb    = jbtn(5);
+            p.back  = jbtn(6) || jbtn(8);
+            p.start = jbtn(7) || jbtn(9);
+            const bool race = g_active_overlay_seg == 2;
+            static bool prev_joy_secret_btn = false;
+            const bool joy_secret_btn = (!race && (p.lb || p.rb));
+            if (joy_secret_btn && !prev_joy_secret_btn) {
+                int hs = g_menu_hint_screen.load(std::memory_order_relaxed);
+                if (hs == 1 && qol::g_settings.unlock_secret_cars) g_secret_cars_page.store(!g_secret_cars_page.load(std::memory_order_relaxed), std::memory_order_relaxed);
+                else if (hs == 2 && qol::g_settings.unlock_tracks) g_secret_tracks_page.store(!g_secret_tracks_page.load(std::memory_order_relaxed), std::memory_order_relaxed);
+            }
+            prev_joy_secret_btn = joy_secret_btn;
+            uint16_t gas = 0, brake = 0;
+            if (race) { gas = (uint16_t)(*(int32_t*)&rdram[0x0014E360]); brake = (uint16_t)(*(int32_t*)&rdram[0x0014E370]); }
+            const auto mapped = cusa100pad::map(p, race, gas, brake);
+            buttons |= mapped.buttons;
+            if (mapped.x) stick_x = mapped.x;
+            if (mapped.y) stick_y = mapped.y;
         }
 
         // Focus and freshness are required; keyboard remains available.

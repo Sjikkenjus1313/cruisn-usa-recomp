@@ -505,6 +505,52 @@ struct MenuState {
         }
     }
 
+    void poll_joystick(SDL_Joystick* joy, Settings& s, SDL_Window* win) {
+        if (!joy || !SDL_JoystickGetAttached(joy)) return;
+        const int nbtns = SDL_JoystickNumButtons(joy);
+        auto jbtn = [&](int idx) -> bool { return idx < nbtns && SDL_JoystickGetButton(joy, idx) != 0; };
+        const bool back = jbtn(6) || jbtn(8);
+        const bool start = jbtn(7) || jbtn(9);
+        const bool toggle = back && start;
+        if (toggle && !prev_toggle_btn) {
+            bool now_open = !g_menu_open.load(std::memory_order_acquire);
+            if (now_open) page = 0;
+            g_menu_open.store(now_open, std::memory_order_release);
+        }
+        prev_toggle_btn = toggle;
+        if (!g_menu_open.load(std::memory_order_acquire)) return;
+
+        uint32_t now = SDL_GetTicks();
+        if (now - last_pad_nav_ms < 160u) return;
+
+        const int naxes = SDL_JoystickNumAxes(joy);
+        const int lx = (naxes > 0) ? SDL_JoystickGetAxis(joy, 0) : 0;
+        const int ly = (naxes > 1) ? SDL_JoystickGetAxis(joy, 1) : 0;
+        const uint8_t hat = (SDL_JoystickNumHats(joy) > 0) ? SDL_JoystickGetHat(joy, 0) : 0;
+        bool up = (hat & SDL_HAT_UP) != 0 || ly < -16000;
+        bool dn = (hat & SDL_HAT_DOWN) != 0 || ly > 16000;
+        bool lf = (hat & SDL_HAT_LEFT) != 0 || lx < -16000;
+        bool rt = (hat & SDL_HAT_RIGHT) != 0 || lx > 16000;
+        bool btn_a = jbtn(0);
+        bool btn_b = jbtn(1) || jbtn(2);
+
+        const int count = (page == 1) ? kUnlockItemCount : kItemCount;
+        int& cur = (page == 1) ? unlock_selected : selected;
+        if (up) { cur = (cur + count - 1) % count; last_pad_nav_ms = now; }
+        else if (dn) { cur = (cur + 1) % count; last_pad_nav_ms = now; }
+        else if (lf) { adjust(-1, s, win); last_pad_nav_ms = now; }
+        else if (rt) { adjust(+1, s, win); last_pad_nav_ms = now; }
+        else if (btn_a) {
+            if (page == 1) adjust(unlock_selected == 3 ? 0 : +1, s, win);
+            else adjust(selected == 14 ? 0 : +1, s, win);
+            last_pad_nav_ms = now;
+        } else if (btn_b) {
+            if (page == 1) page = 0;
+            else g_menu_open.store(false, std::memory_order_release);
+            last_pad_nav_ms = now;
+        }
+    }
+
     void render_cb(const RectFn& fill_rect, int win_w, int win_h, const Settings& s) const {
         if (!g_menu_open.load(std::memory_order_acquire)) return;
 

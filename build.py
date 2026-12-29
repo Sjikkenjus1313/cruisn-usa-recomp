@@ -485,6 +485,19 @@ def compile_and_link(gen_dir: P, out_dir: P, jobs: int, main_only: bool = False)
     with ThreadPoolExecutor(max_workers=jobs) as pool:
         objects = list(pool.map(run_one, tasks))
 
+    if is_win:
+        rc_path = ROOT / "src/host/cruisn.rc"
+        windres = msys_bin / "windres.exe"
+        if rc_path.is_file() and windres.is_file():
+            res_obj = obj_dir / "cruisn_icon.res.o"
+            rproc = subprocess.run(
+                [str(windres), "-I", str(ROOT / "src/host"), str(rc_path), "-O", "coff", "-o", str(res_obj)],
+                env=env, capture_output=True, text=True, timeout=60,
+            )
+            if rproc.returncode != 0:
+                raise RuntimeError(f"windres failed:\n{rproc.stderr[:1000]}")
+            objects.append(res_obj)
+
     exe_name = "CruisnUSA.exe" if is_win else "CruisnUSA"
     exe_path = out_dir / exe_name
     link_cmd = [
