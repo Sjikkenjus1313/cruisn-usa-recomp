@@ -1,0 +1,52 @@
+{
+  "$schema": "https://recomp.fyi/schema/v1.json",
+  "game": "Cruis'n USA",
+  "wikidata": "Q3005563",
+  "system": "N64",
+  "type": "recomp",
+  "project": "Cruis'n USA Recomp",
+  "status": "released",
+  "targets": [
+    "Windows",
+    "Linux"
+  ],
+  "toolchain": "N64recomp",
+  "approach": "Static recompilation via N64Recomp with native OpenGL 3.3 renderer (up to 4K UHD, 4x MSAA, 60 FPS interpolation, 16:9 widescreen) and Mupen64Plus RSP-HLE audio",
+  "original": {
+    "region": "USA",
+    "revision": "Rev 2",
+    "serial": "NUS-NCUE-USA",
+    "sha1": "54a875ee0b482036fa401a6bc2b242699f0259f7",
+    "crc32": "c3b52701",
+    "size": 8388608
+  },
+  "maintainers": [
+    {
+      "name": "Sjikkenjus1313",
+      "link": "https://github.com/Sjikkenjus1313"
+    }
+  ],
+  "help": [
+    "Community playtesting and bug reports",
+    "Controller, joystick, and steering wheel testing",
+    "Custom HD texture packs"
+  ],
+  "links": [
+    {
+      "label": "Releases",
+      "url": "https://github.com/Sjikkenjus1313/cruisn-usa-recomp/releases"
+    },
+    {
+      "label": "Issues & Feedback",
+      "url": "https://github.com/Sjikkenjus1313/cruisn-usa-recomp/issues"
+    }
+  ],
+  "tags": [
+    "racing",
+    "arcade",
+    "widescreen",
+    "60fps",
+    "4k"
+  ],
+  "notes": "Plug-and-play Windows x64 and Linux x64 releases available: drop your legally obtained Cruis'n USA (USA) (Rev 2) ROM (.z64, .v64, or .n64) into rom/ and play. Features OpenGL 3.3 rendering up to 4K UHD + 4x MSAA, Smooth 60 FPS and Authentic 30 FPS modes, 16:9 widescreen, 4x directional HD texture upscaling, full Mupen64Plus RSP-HLE audio, persistent Controller Pak & EEPROM saves, gamepad & USB joystick support, and a save-safe Unlockables menu (all 14 tracks, all 4 car upgrade tiers, and ATV/School Bus/Police Car). Next up: static recompilations for Cruis'n World and Cruis'n Exotica, working toward one unified Cruis'n Trilogy package."
+}
