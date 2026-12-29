@@ -48,5 +48,5 @@
     "60fps",
     "4k"
   ],
-  "notes": "Plug-and-play Windows x64 and Linux x64 releases available: drop your legally obtained Cruis'n USA (USA) (Rev 2) ROM (.z64, .v64, or .n64) into rom/ and play. Features OpenGL 3.3 rendering up to 4K UHD + 4x MSAA, Smooth 60 FPS and Authentic 30 FPS modes, 16:9 widescreen, 4x directional HD texture upscaling, full Mupen64Plus RSP-HLE audio, persistent Controller Pak & EEPROM saves, gamepad & USB joystick support, and a save-safe Unlockables menu (all 14 tracks, all 4 car upgrade tiers, and ATV/School Bus/Police Car). Next up: static recompilations for Cruis'n World and Cruis'n Exotica, working toward one unified Cruis'n Trilogy package."
+  "notes": "Plug-and-play Windows x64 and Linux x64 releases available: supply your own legal N64 game copy (USA Rev 2) to play. Features OpenGL 3.3 rendering up to 4K UHD + 4x MSAA, Smooth 60 FPS and Authentic 30 FPS modes, 16:9 widescreen, 4x directional HD texture upscaling, full Mupen64Plus RSP-HLE audio, persistent Controller Pak & EEPROM saves, gamepad & USB joystick support, and a save-safe Unlockables menu (all 14 tracks, all 4 car upgrade tiers, and ATV/School Bus/Police Car). Next up: static recompilations for Cruis'n World and Cruis'n Exotica, working toward one unified Cruis'n Trilogy package."
 }
