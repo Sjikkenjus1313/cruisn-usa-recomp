@@ -47,13 +47,6 @@ enum FogMode : int {
     FOG_OFF = 2,
 };
 
-enum UnlockMode : int {
-    UNLOCK_OFF = 0,
-    UNLOCK_ALL = 1,         // Secret Cars (Jeep, School Bus, Police Car) + Secret Tracks (Indiana, Chicago, DC)
-    UNLOCK_CARS_ONLY = 2,   // Secret Cars only
-    UNLOCK_TRACKS_ONLY = 3, // Secret Tracks only
-};
-
 struct Settings {
     bool fullscreen = false;
     int aspect_mode = ASPECT_16_9;
@@ -69,7 +62,9 @@ struct Settings {
     bool show_fps = false;
     bool dump_textures = false;
     bool hd_textures = true;
-    int unlock_secrets = UNLOCK_OFF;
+    bool unlock_tracks = false;       // All 14 tracks selectable & playable
+    bool unlock_upgrades = false;     // All 4 car upgrade levels & paint colors (LV 1-4)
+    bool unlock_secret_cars = false;  // Secret vehicles: ATV (Buggy), School Bus, Police Car
 
     void apply_arcade_preset() {
         aspect_mode = ASPECT_16_9;
@@ -151,7 +146,9 @@ inline void save_settings(const Settings& s) {
     f << "show_fps=" << (s.show_fps ? 1 : 0) << "\n";
     f << "dump_textures=" << (s.dump_textures ? 1 : 0) << "\n";
     f << "hd_textures=" << (s.hd_textures ? 1 : 0) << "\n";
-    f << "unlock_secrets=" << s.unlock_secrets << "\n";
+    f << "unlock_tracks=" << (s.unlock_tracks ? 1 : 0) << "\n";
+    f << "unlock_upgrades=" << (s.unlock_upgrades ? 1 : 0) << "\n";
+    f << "unlock_secret_cars=" << (s.unlock_secret_cars ? 1 : 0) << "\n";
 }
 
 inline void load_settings(Settings& s) {
@@ -177,7 +174,14 @@ inline void load_settings(Settings& s) {
         else if (k == "show_fps") s.show_fps = (v != 0);
         else if (k == "dump_textures") s.dump_textures = (v != 0);
         else if (k == "hd_textures") s.hd_textures = (v != 0);
-        else if (k == "unlock_secrets") s.unlock_secrets = std::clamp(v, 0, 3);
+        else if (k == "unlock_tracks") s.unlock_tracks = (v != 0);
+        else if (k == "unlock_upgrades") s.unlock_upgrades = (v != 0);
+        else if (k == "unlock_secret_cars") s.unlock_secret_cars = (v != 0);
+        else if (k == "unlock_secrets") {
+            s.unlock_tracks = (v == 1 || v == 3);
+            s.unlock_upgrades = (v == 1 || v == 2);
+            s.unlock_secret_cars = (v == 1 || v == 2);
+        }
     }
     g_settings_gen.fetch_add(1, std::memory_order_release);
 }
@@ -254,6 +258,10 @@ inline const uint8_t* glyph_5x7(char c) {
         case '>': { static constexpr uint8_t g[7]={0x08,0x04,0x02,0x01,0x02,0x04,0x08}; return g; }
         case '\'': { static constexpr uint8_t g[7]={0x04,0x04,0x00,0x00,0x00,0x00,0x00}; return g; }
         case '|': { static constexpr uint8_t g[7]={0x04,0x04,0x04,0x04,0x04,0x04,0x04}; return g; }
+        case '!': { static constexpr uint8_t g[7]={0x04,0x04,0x04,0x04,0x04,0x00,0x04}; return g; }
+        case '?': { static constexpr uint8_t g[7]={0x0E,0x11,0x01,0x06,0x04,0x00,0x04}; return g; }
+        case '=': { static constexpr uint8_t g[7]={0x00,0x00,0x1F,0x00,0x1F,0x00,0x00}; return g; }
+        case ',': { static constexpr uint8_t g[7]={0x00,0x00,0x00,0x00,0x04,0x04,0x08}; return g; }
         default: return kBlank;
     }
 }
@@ -278,7 +286,10 @@ inline void draw_text_cb(const RectFn& fill_rect, int x, int y, int scale, const
 
 struct MenuState {
     static constexpr int kItemCount = 15;
+    static constexpr int kUnlockItemCount = 4;
+    int page = 0;  // 0 = Main Settings, 1 = Unlockables sub-menu
     int selected = 0;
+    int unlock_selected = 0;
     uint32_t last_pad_nav_ms = 0;
     bool prev_toggle_btn = false;
 
@@ -305,6 +316,25 @@ struct MenuState {
     }
 
     void adjust(int dir, Settings& s, SDL_Window* win) {
+        if (page == 1) {
+            bool changed = true;
+            switch (unlock_selected) {
+                case 0: s.unlock_tracks = !s.unlock_tracks; break;
+                case 1: s.unlock_upgrades = !s.unlock_upgrades; break;
+                case 2: s.unlock_secret_cars = !s.unlock_secret_cars; break;
+                case 3:
+                    changed = false;
+                    if (dir == 0 || dir < 0) page = 0;
+                    break;
+                default: changed = false; break;
+            }
+            if (changed) {
+                g_settings_gen.fetch_add(1, std::memory_order_release);
+                save_settings(s);
+            }
+            return;
+        }
+
         bool changed = true;
         switch (selected) {
             case 0:  // Display Mode
@@ -335,8 +365,12 @@ struct MenuState {
             case 8:  // Distance Fog
                 s.fog_mode = (s.fog_mode + (dir > 0 ? 1 : 2)) % 3;
                 break;
-            case 9:  // Unlock Secrets (Hidden Cars & Tracks)
-                s.unlock_secrets = (s.unlock_secrets + (dir > 0 ? 1 : 3)) % 4;
+            case 9:  // Open Unlockables Sub-Menu
+                changed = false;
+                if (dir >= 0) {
+                    page = 1;
+                    unlock_selected = 0;
+                }
                 break;
             case 10: // HD Texture Packs
                 s.hd_textures = !s.hd_textures;
@@ -374,19 +408,26 @@ struct MenuState {
             return true;
         }
         if (key == SDLK_F1 || key == SDLK_ESCAPE) {
+            if (g_menu_open.load(std::memory_order_acquire) && page == 1) {
+                page = 0;
+                return true;
+            }
             bool now_open = !g_menu_open.load(std::memory_order_acquire);
+            if (now_open) page = 0;
             g_menu_open.store(now_open, std::memory_order_release);
             return true;
         }
         if (!g_menu_open.load(std::memory_order_acquire)) {
             return false;
         }
+        const int count = (page == 1) ? kUnlockItemCount : kItemCount;
+        int& cur = (page == 1) ? unlock_selected : selected;
         if (key == SDLK_UP || key == SDLK_w) {
-            selected = (selected + kItemCount - 1) % kItemCount;
+            cur = (cur + count - 1) % count;
             return true;
         }
         if (key == SDLK_DOWN || key == SDLK_s) {
-            selected = (selected + 1) % kItemCount;
+            cur = (cur + 1) % count;
             return true;
         }
         if (key == SDLK_LEFT || key == SDLK_a) {
@@ -397,9 +438,19 @@ struct MenuState {
             adjust(+1, s, win);
             return true;
         }
+        if (key == SDLK_BACKSPACE && page == 1) {
+            page = 0;
+            return true;
+        }
         if (key == SDLK_RETURN || key == SDLK_SPACE) {
-            if (selected == 14) {
+            if (page == 1) {
+                if (unlock_selected == 3) page = 0;
+                else adjust(+1, s, win);
+            } else if (selected == 14) {
                 g_menu_open.store(false, std::memory_order_release);
+            } else if (selected == 9) {
+                page = 1;
+                unlock_selected = 0;
             } else {
                 adjust(+1, s, win);
             }
@@ -418,7 +469,9 @@ struct MenuState {
         const bool start = SDL_GameControllerGetButton(ctrl, SDL_CONTROLLER_BUTTON_START) != 0;
         const bool toggle = back && start;
         if (toggle && !prev_toggle_btn) {
-            g_menu_open.store(!g_menu_open.load(std::memory_order_acquire), std::memory_order_release);
+            bool now_open = !g_menu_open.load(std::memory_order_acquire);
+            if (now_open) page = 0;
+            g_menu_open.store(now_open, std::memory_order_release);
         }
         prev_toggle_btn = toggle;
         if (!g_menu_open.load(std::memory_order_acquire)) return;
@@ -435,12 +488,21 @@ struct MenuState {
         bool btn_a = SDL_GameControllerGetButton(ctrl, SDL_CONTROLLER_BUTTON_A) != 0;
         bool btn_b = SDL_GameControllerGetButton(ctrl, SDL_CONTROLLER_BUTTON_B) != 0;
 
-        if (up) { selected = (selected + kItemCount - 1) % kItemCount; last_pad_nav_ms = now; }
-        else if (dn) { selected = (selected + 1) % kItemCount; last_pad_nav_ms = now; }
+        const int count = (page == 1) ? kUnlockItemCount : kItemCount;
+        int& cur = (page == 1) ? unlock_selected : selected;
+        if (up) { cur = (cur + count - 1) % count; last_pad_nav_ms = now; }
+        else if (dn) { cur = (cur + 1) % count; last_pad_nav_ms = now; }
         else if (lf) { adjust(-1, s, win); last_pad_nav_ms = now; }
         else if (rt) { adjust(+1, s, win); last_pad_nav_ms = now; }
-        else if (btn_a) { adjust(selected == 14 ? 0 : +1, s, win); last_pad_nav_ms = now; }
-        else if (btn_b) { g_menu_open.store(false, std::memory_order_release); last_pad_nav_ms = now; }
+        else if (btn_a) {
+            if (page == 1) adjust(unlock_selected == 3 ? 0 : +1, s, win);
+            else adjust(selected == 14 ? 0 : +1, s, win);
+            last_pad_nav_ms = now;
+        } else if (btn_b) {
+            if (page == 1) page = 0;
+            else g_menu_open.store(false, std::memory_order_release);
+            last_pad_nav_ms = now;
+        }
     }
 
     void render_cb(const RectFn& fill_rect, int win_w, int win_h, const Settings& s) const {
@@ -451,13 +513,73 @@ struct MenuState {
         const int scale = std::clamp(win_h / 320, 1, 6);
         const int panel_w = std::min(win_w - 24, 380 * scale);
         const int row_h = 12 * scale;
+        const int b = std::max(2, scale);
+
+        if (page == 1) {
+            const int panel_h = std::min(win_h - 24, (kUnlockItemCount + 9) * row_h);
+            const int px = (win_w - panel_w) / 2;
+            const int py = (win_h - panel_h) / 2;
+
+            fill_rect(px, py, panel_w, panel_h, 12, 22, 52, 238);
+            fill_rect(px, py, panel_w, b, 255, 200, 40, 255);
+            fill_rect(px, py + panel_h - b, panel_w, b, 255, 200, 40, 255);
+            fill_rect(px, py, b, panel_h, 255, 200, 40, 255);
+            fill_rect(px + panel_w - b, py, b, panel_h, 255, 200, 40, 255);
+
+            fill_rect(px + b, py + b, panel_w - 2 * b, row_h + 4 * scale, 185, 28, 36, 255);
+            draw_text_cb(fill_rect, px + 10 * scale, py + 4 * scale, scale,
+                         "CRUIS'N USA UNLOCKABLES  [PAUSED]", SDL_Color{255, 235, 90, 255});
+
+            const char* ulabels[kUnlockItemCount] = {
+                "ALL TRACKS (14)",
+                "FASTER CARS (LV 1-4)",
+                "SECRET VEHICLES",
+                "BACK TO SETTINGS",
+            };
+            const char* uvals[kUnlockItemCount] = {
+                s.unlock_tracks ? "YES" : "NO",
+                s.unlock_upgrades ? "YES (SPEED + PAINT)" : "NO",
+                s.unlock_secret_cars ? "YES (ATV/BUS/POLICE)" : "NO",
+                "PRESS ENTER / ESC",
+            };
+
+            const int list_y = py + row_h + 10 * scale;
+            for (int i = 0; i < kUnlockItemCount; ++i) {
+                const int ry = list_y + i * row_h;
+                const bool sel = (i == unlock_selected);
+                if (sel) {
+                    fill_rect(px + 6 * scale, ry - 2 * scale, panel_w - 12 * scale, row_h - scale, 255, 195, 30, 235);
+                }
+                const SDL_Color lcol = sel ? SDL_Color{12, 16, 36, 255} : SDL_Color{220, 232, 255, 255};
+                const SDL_Color vcol = sel ? SDL_Color{12, 16, 36, 255} : SDL_Color{255, 220, 95, 255};
+                draw_text_cb(fill_rect, px + 12 * scale, ry, scale, ulabels[i], lcol);
+                draw_text_cb(fill_rect, px + 168 * scale, ry, scale, uvals[i], vcol);
+            }
+
+            const int tip_y = list_y + (kUnlockItemCount + 1) * row_h;
+            draw_text_cb(fill_rect, px + 12 * scale, tip_y, scale,
+                         "TRACK SELECT: TAB / LB SWITCHES SECRET TRACKS",
+                         SDL_Color{185, 215, 255, 255});
+            draw_text_cb(fill_rect, px + 12 * scale, tip_y + row_h, scale,
+                         "CAR SELECT: UP/DN=SPEED+PAINT  TAB/LB=ATV/BUS/COP",
+                         SDL_Color{185, 215, 255, 255});
+            draw_text_cb(fill_rect, px + 12 * scale, tip_y + 2 * row_h, scale,
+                         "SAVE-SAFE: NEVER MODIFIES YOUR CAREER SAVE!",
+                         SDL_Color{140, 230, 160, 255});
+
+            const int foot_y = py + panel_h - row_h - 4 * scale;
+            draw_text_cb(fill_rect, px + 10 * scale, foot_y, scale,
+                         "LEFT/RIGHT/ENTER:TOGGLE   ESC/BACKSPACE:BACK",
+                         SDL_Color{160, 190, 240, 255});
+            return;
+        }
+
         const int panel_h = std::min(win_h - 24, (kItemCount + 5) * row_h);
         const int px = (win_w - panel_w) / 2;
         const int py = (win_h - panel_h) / 2;
 
         fill_rect(px, py, panel_w, panel_h, 12, 22, 52, 238);
         // Gold border
-        const int b = std::max(2, scale);
         fill_rect(px, py, panel_w, b, 255, 200, 40, 255);
         fill_rect(px, py + panel_h - b, panel_w, b, 255, 200, 40, 255);
         fill_rect(px, py, b, panel_h, 255, 200, 40, 255);
@@ -474,7 +596,11 @@ struct MenuState {
         static const char* kDetails[3] = {"HD SMOOTH (4X)", "HD CRISP (2X)", "ORIGINAL N64 (1X)"};
         static const char* kColors[3]  = {"ARCADE VIVID", "BALANCED", "ORIGINAL N64"};
         static const char* kFog[3]     = {"ARCADE LIGHT", "ORIGINAL N64", "OFF"};
-        static const char* kUnlocks[4] = {"OFF (DEFAULT)", "ALL (CARS+UPG+TRK)", "CARS + UPGRADES", "SECRET TRACKS"};
+
+        const int ucnt = (s.unlock_tracks ? 1 : 0) + (s.unlock_upgrades ? 1 : 0) + (s.unlock_secret_cars ? 1 : 0);
+        const char* unlock_summary = (ucnt == 0) ? "OFF  [OPEN >]"
+                                   : (ucnt == 3) ? "ALL ON  [OPEN >]"
+                                                 : "CUSTOM  [OPEN >]";
 
         const char* labels[kItemCount] = {
             "DISPLAY MODE",
@@ -486,7 +612,7 @@ struct MenuState {
             "TEX DETAIL",
             "ARCADE COLOR",
             "DISTANCE FOG",
-            "UNLOCK SECRETS",
+            "UNLOCKABLES",
             "HD TEX PACKS",
             "DUMP TEXTURES",
             "SHOW FPS",
@@ -503,7 +629,7 @@ struct MenuState {
             kDetails[std::clamp(s.tex_detail, 0, 2)],
             kColors[std::clamp(s.color_mode, 0, 2)],
             kFog[std::clamp(s.fog_mode, 0, 2)],
-            kUnlocks[std::clamp(s.unlock_secrets, 0, 3)],
+            unlock_summary,
             s.hd_textures ? "ON (TEXTURES/)" : "OFF",
             s.dump_textures ? "ON (DUMP/)" : "OFF",
             s.show_fps ? "ON" : "OFF",
