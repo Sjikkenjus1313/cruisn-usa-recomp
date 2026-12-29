@@ -69,18 +69,12 @@ static uint32_t audio13_sync_rom_read(uint8_t* rdram, uint32_t off, uint32_t dst
         printf("[AudioStage13 ROM] REFUSED off=%08X dst=%08X len=%08X\n",off,dst,len);
         return 0;
     }
-    std::FILE* f=std::fopen("cruisn.z64","rb");
-    if (!f) {printf("[AudioStage13 ROM] fopen cruisn.z64 failed\n");return 0;}
-    if (std::fseek(f,(long)off,SEEK_SET)!=0) {std::fclose(f);return 0;}
-    // At most 1 MiB: never write guest bytes until the entire ROM read succeeds.
-    // Host heap allocation avoids a 1 MiB native thread stack allocation.
+    extern bool cruisn_read_verified_rom(uint32_t off, void* dst, size_t len);
     unsigned char* staged=(unsigned char*)std::malloc((size_t)len);
-    if (!staged) {std::fclose(f);printf("[AudioStage45 ROM] staging allocation failed len=%u\n",len);return 0;}
-    const size_t got=std::fread(staged,1,(size_t)len,f);
-    const int close_result=std::fclose(f);
-    if (got!=(size_t)len || close_result!=0) {
+    if (!staged) {printf("[AudioStage45 ROM] staging allocation failed len=%u\n",len);return 0;}
+    if (!cruisn_read_verified_rom(off, staged, (size_t)len)) {
         std::free(staged);
-        printf("[AudioStage13 ROM] short read off=%08X copied=%u expected=%u\n",off,(unsigned)got,len);
+        printf("[AudioStage13 ROM] verified ROM read failed off=%08X len=%u\n",off,len);
         return 0;
     }
     // Bounds and file bytes are verified. Preserve the original MEM_B layout.

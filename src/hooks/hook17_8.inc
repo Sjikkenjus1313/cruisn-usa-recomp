@@ -15,8 +15,9 @@
             static unsigned tail_reads=0;
             if(++tail_reads<=8u||tail_reads%60u==0u)std::printf("[Stage92B V13 DMATail] rom=%08x end=%08x beyond=%u reads=%u\n",rom,rom+size,rom+size-0x72ad50u,tail_reads);
         }
-        unsigned char raw[2048];FILE* f=std::fopen("cruisn.z64","rb");if(!f)refuse91("ROM open");
-        bool ok=std::fseek(f,rom,SEEK_SET)==0&&std::fread(raw,1,size,f)==size;std::fclose(f);if(!ok)refuse91("ROM read");
+        unsigned char raw[2048];
+        extern bool cruisn_read_verified_rom(uint32_t off, void* dst, size_t len);
+        if(!cruisn_read_verified_rom(rom,raw,size))refuse91("ROM read");
         unsigned nz=0;for(unsigned i=0;i<size;i++){rdram[((dst&0x1fffffffu)+i)^3u]=raw[i];nz+=raw[i]!=0;}
         std::printf("[AudioStage91 DMA] rom=%08x ram=%08x bytes=%u nonzero=%u record=%08x request=%u\n",rom,dst,size,nz,rec,idx);std::fflush(stdout);
         ctx->r2=0;return; // synchronous diagnostic read; no fake PI completion event

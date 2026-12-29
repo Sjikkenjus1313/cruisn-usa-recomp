@@ -11,6 +11,9 @@
 #include <stdexcept>
 #include <vector>
 
+extern bool cruisn_read_verified_rom(uint32_t off, void* dst, size_t len);
+extern size_t cruisn_verified_rom_size();
+
 namespace z1 {
 
 using U = uint32_t;
@@ -254,15 +257,12 @@ inline Verifier& live() {
 }
 
 inline std::vector<uint8_t> read_rom() {
-    std::ifstream stream("cruisn.z64", std::ios::binary | std::ios::ate);
-    check(static_cast<bool>(stream), "open verified ROM");
-    const std::streamoff size = stream.tellg();
-    check(size >= static_cast<std::streamoff>(romdata)
-              && size <= static_cast<std::streamoff>(64 * 1024 * 1024),
+    const size_t size = ::cruisn_verified_rom_size();
+    check(size >= static_cast<size_t>(romdata)
+              && size <= static_cast<size_t>(64 * 1024 * 1024),
           "ROM size");
-    std::vector<uint8_t> bytes(static_cast<size_t>(size));
-    stream.seekg(0);
-    check(static_cast<bool>(stream.read(reinterpret_cast<char*>(bytes.data()), size)), "ROM read");
+    std::vector<uint8_t> bytes(size);
+    check(::cruisn_read_verified_rom(0u, bytes.data(), size), "ROM read");
     return bytes;
 }
 

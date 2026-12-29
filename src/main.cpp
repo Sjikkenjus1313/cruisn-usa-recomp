@@ -2993,6 +2993,16 @@ int emulation_thread_func(void* data) {
     return 0;
 }
 
+bool cruisn_read_verified_rom(uint32_t off, void* dst, size_t len) {
+    if (!dst || off > g_rom_be.size() || len > g_rom_be.size() - off) return false;
+    std::memcpy(dst, g_rom_be.data() + off, len);
+    return true;
+}
+
+size_t cruisn_verified_rom_size() {
+    return g_rom_be.size();
+}
+
 static int release_startup_error(const char* operation,const char* detail){
     std::string message=std::string(operation)+": "+(detail?detail:"unknown error");
     std::fprintf(stderr,"%s\n",message.c_str());std::fflush(stderr);
