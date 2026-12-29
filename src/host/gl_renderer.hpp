@@ -2,6 +2,9 @@
 #pragma once
 #include "qol_settings.hpp"
 #include "hd_graphics.hpp"
+#include "ui_font_sdf.hpp"
+#include "about_showcase_art.hpp"
+#include "cruisn_icon_rgba.hpp"
 #include <SDL.h>
 #include <SDL_opengl.h>
 #include <algorithm>
@@ -595,8 +598,15 @@ class Renderer {
     int max_hw_samples = 1;
 
     GLuint snap_fbo = 0, snap_color_tex = 0;
+    GLuint live_race_fbo = 0, live_race_tex = 0;
+    bool has_live_race_shot = false;
+    uint32_t live_race_frames = 0;
     GLuint legacy_tex = 0;
     GLuint white_tex = 0;
+    GLuint ui_font_tex = 0;
+    GLuint usa_icon_tex = 0;
+    GLuint about_tex_bridge = 0;
+    GLuint about_tex_highway = 0;
 
     struct GpuTexEntry {
         GLuint id = 0;
@@ -614,10 +624,14 @@ class Renderer {
     GLint loc_obj_fade = -1;
 
     GLint loc_ui_res = -1;
+    GLint loc_ui_mode = -1;
+    GLint loc_ui_tex = -1;
     GLint loc_blit_tex = -1;
 
-    struct UiVert { float x, y, r, g, b, a; };
+    struct UiVert { float x, y, u, v, r, g, b, a; };
+    struct UiBatch { uint32_t first, count; int mode; GLuint tex; };
     std::vector<UiVert> ui_verts;
+    std::vector<UiBatch> ui_batches;
 
     static GLuint compile_shader(GLenum type, const char* src) {
         GLuint s = fn::CreateShader(type);
@@ -1121,23 +1135,39 @@ void main() {
         static const char* kUiVS = R"GLSL(
 #version 330 core
 layout(location = 0) in vec2 a_pos;
-layout(location = 1) in vec4 a_col;
+layout(location = 1) in vec2 a_uv;
+layout(location = 2) in vec4 a_col;
 uniform vec2 u_res;
+out vec2 v_uv;
 out vec4 v_col;
 void main() {
     float nx = (a_pos.x / u_res.x) * 2.0 - 1.0;
     float ny = 1.0 - (a_pos.y / u_res.y) * 2.0;
     gl_Position = vec4(nx, ny, 0.0, 1.0);
+    v_uv = a_uv;
     v_col = a_col;
 }
 )GLSL";
 
         static const char* kUiFS = R"GLSL(
 #version 330 core
+in vec2 v_uv;
 in vec4 v_col;
+uniform int u_mode;
+uniform sampler2D u_tex;
 out vec4 frag_color;
 void main() {
-    frag_color = v_col;
+    if (u_mode == 1) {
+        frag_color = texture(u_tex, v_uv) * v_col;
+    } else if (u_mode == 2) {
+        float d = texture(u_tex, v_uv).r;
+        float w = clamp(fwidth(d) * 0.72, 0.006, 0.14);
+        float a = smoothstep(0.5 - w, 0.5 + w, d);
+        if (a <= 0.004) discard;
+        frag_color = vec4(v_col.rgb, v_col.a * a);
+    } else {
+        frag_color = v_col;
+    }
 }
 )GLSL";
 
@@ -1191,6 +1221,8 @@ void main() {
         loc_obj_fade = fn::GetUniformLocation(scene_prog, "u_obj_fade");
 
         loc_ui_res = fn::GetUniformLocation(ui_prog, "u_res");
+        loc_ui_mode = fn::GetUniformLocation(ui_prog, "u_mode");
+        loc_ui_tex = fn::GetUniformLocation(ui_prog, "u_tex");
         loc_blit_tex = fn::GetUniformLocation(blit_prog, "u_tex");
 
         fn::GenVertexArrays(1, &scene_vao);
@@ -1211,7 +1243,9 @@ void main() {
         fn::EnableVertexAttribArray(0);
         fn::VertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, sizeof(UiVert), reinterpret_cast<void*>(0));
         fn::EnableVertexAttribArray(1);
-        fn::VertexAttribPointer(1, 4, GL_FLOAT, GL_FALSE, sizeof(UiVert), reinterpret_cast<void*>(8));
+        fn::VertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, sizeof(UiVert), reinterpret_cast<void*>(8));
+        fn::EnableVertexAttribArray(2);
+        fn::VertexAttribPointer(2, 4, GL_FLOAT, GL_FALSE, sizeof(UiVert), reinterpret_cast<void*>(16));
 
         static constexpr float kQuad[24] = {
             -1.0f, -1.0f, 0.0f, 1.0f,
@@ -1255,7 +1289,66 @@ void main() {
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
         fn::FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, snap_color_tex, 0);
+
+        fn::GenFramebuffers(1, &live_race_fbo);
+        fn::BindFramebuffer(GL_FRAMEBUFFER, live_race_fbo);
+        glGenTextures(1, &live_race_tex);
+        glBindTexture(GL_TEXTURE_2D, live_race_tex);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 480, 270, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        fn::FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, live_race_tex, 0);
         fn::BindFramebuffer(GL_FRAMEBUFFER, 0);
+
+        // 4K-scalable Signed Distance Field font atlas (DejaVu Sans Bold)
+        {
+            auto atlas = ui_font::decode_atlas();
+            glGenTextures(1, &ui_font_tex);
+            glBindTexture(GL_TEXTURE_2D, ui_font_tex);
+            glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_R8, ui_font::kAtlasW, ui_font::kAtlasH, 0,
+                         GL_RED, GL_UNSIGNED_BYTE, atlas.data());
+            glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        }
+
+        // Embedded Cruis'n USA emblem icon texture (48x48 RGBA)
+        glGenTextures(1, &usa_icon_tex);
+        glBindTexture(GL_TEXTURE_2D, usa_icon_tex);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, cruisn_icon::kWidth, cruisn_icon::kHeight, 0,
+                     GL_RGBA, GL_UNSIGNED_BYTE, cruisn_icon::kPixelsRGBA);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+
+        // Embedded original 16:9 showcase artwork for About the Game
+        {
+            auto b1 = about_art::unpack_rgba(about_art::kBannerBridge);
+            glGenTextures(1, &about_tex_bridge);
+            glBindTexture(GL_TEXTURE_2D, about_tex_bridge);
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, about_art::kW, about_art::kH, 0,
+                         GL_RGBA, GL_UNSIGNED_BYTE, b1.data());
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+
+            auto b2 = about_art::unpack_rgba(about_art::kBannerHighway);
+            glGenTextures(1, &about_tex_highway);
+            glBindTexture(GL_TEXTURE_2D, about_tex_highway);
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, about_art::kW, about_art::kH, 0,
+                         GL_RGBA, GL_UNSIGNED_BYTE, b2.data());
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        }
 
         return true;
     }
@@ -1511,6 +1604,16 @@ void main() {
             fn::BlitFramebuffer(0, 0, rw, rh, 0, 0, rw, rh, GL_COLOR_BUFFER_BIT, GL_NEAREST);
         }
 
+        if (frame.is_racing && !frame.is_legacy && live_race_fbo) {
+            ++live_race_frames;
+            if ((!has_live_race_shot && live_race_frames >= 35u) || (live_race_frames % 120u == 0u)) {
+                fn::BindFramebuffer(GL_READ_FRAMEBUFFER, scene_fbo);
+                fn::BindFramebuffer(GL_DRAW_FRAMEBUFFER, live_race_fbo);
+                fn::BlitFramebuffer(0, 0, rw, rh, 0, 0, 480, 270, GL_COLOR_BUFFER_BIT, GL_LINEAR);
+                has_live_race_shot = true;
+            }
+        }
+
         if (capture_pause_snap && frame.is_racing && !frame.is_legacy) {
             int cx0 = is_wide ? static_cast<int>((rw - rh * (4.0f / 3.0f)) * 0.5f) : 0;
             int cx1 = rw - cx0;
@@ -1541,23 +1644,153 @@ void main() {
         fn::BindFramebuffer(GL_FRAMEBUFFER, 0);
     }
 
-    void begin_ui() { ui_verts.clear(); }
+    void begin_ui() {
+        ui_verts.clear();
+        ui_batches.clear();
+    }
 
-    void ui_fill_rect(int x, int y, int w, int h, uint8_t r, uint8_t g, uint8_t b, uint8_t a) {
-        if (w <= 0 || h <= 0) return;
-        float x0 = static_cast<float>(x), y0 = static_cast<float>(y);
-        float x1 = static_cast<float>(x + w), y1 = static_cast<float>(y + h);
-        float rf = r / 255.0f, gf = g / 255.0f, bf = b / 255.0f, af = a / 255.0f;
-        ui_verts.push_back({x0, y0, rf, gf, bf, af});
-        ui_verts.push_back({x1, y0, rf, gf, bf, af});
-        ui_verts.push_back({x1, y1, rf, gf, bf, af});
-        ui_verts.push_back({x0, y0, rf, gf, bf, af});
-        ui_verts.push_back({x1, y1, rf, gf, bf, af});
-        ui_verts.push_back({x0, y1, rf, gf, bf, af});
+    void save_window_screenshot_bmp(const std::string& path, int win_w, int win_h) {
+        if (win_w <= 0 || win_h <= 0) return;
+        fn::BindFramebuffer(GL_FRAMEBUFFER, 0);
+        std::vector<uint32_t> raw(static_cast<size_t>(win_w) * win_h);
+        glReadPixels(0, 0, win_w, win_h, GL_RGBA, GL_UNSIGNED_BYTE, raw.data());
+        std::vector<uint32_t> flipped(static_cast<size_t>(win_w) * win_h);
+        for (int y = 0; y < win_h; ++y) {
+            std::memcpy(&flipped[static_cast<size_t>(y) * win_w],
+                        &raw[static_cast<size_t>(win_h - 1 - y) * win_w],
+                        static_cast<size_t>(win_w) * 4);
+        }
+        hd::save_bmp_rgba(path, win_w, win_h, flipped);
+    }
+
+    void push_ui_quad(int mode, GLuint tex,
+                      float x0, float y0, float x1, float y1,
+                      float u0, float v0, float u1, float v1,
+                      const qol::Color4& c_tl, const qol::Color4& c_tr,
+                      const qol::Color4& c_br, const qol::Color4& c_bl) {
+        uint32_t start = static_cast<uint32_t>(ui_verts.size());
+        auto push = [&](float x, float y, float u, float v, const qol::Color4& c) {
+            ui_verts.push_back({x, y, u, v, c.r / 255.0f, c.g / 255.0f, c.b / 255.0f, c.a / 255.0f});
+        };
+        push(x0, y0, u0, v0, c_tl);
+        push(x1, y0, u1, v0, c_tr);
+        push(x1, y1, u1, v1, c_br);
+        push(x0, y0, u0, v0, c_tl);
+        push(x1, y1, u1, v1, c_br);
+        push(x0, y1, u0, v1, c_bl);
+        if (!ui_batches.empty() && ui_batches.back().mode == mode && ui_batches.back().tex == tex) {
+            ui_batches.back().count += 6u;
+        } else {
+            ui_batches.push_back({start, 6u, mode, tex});
+        }
+    }
+
+    void ui_grad_rect(float x, float y, float w, float h,
+                      qol::Color4 tl, qol::Color4 tr, qol::Color4 br, qol::Color4 bl) {
+        if (w <= 0.0f || h <= 0.0f) return;
+        push_ui_quad(0, 0, x, y, x + w, y + h, 0.0f, 0.0f, 1.0f, 1.0f, tl, tr, br, bl);
+    }
+
+    void ui_fill_rect(float x, float y, float w, float h, qol::Color4 c) {
+        ui_grad_rect(x, y, w, h, c, c, c, c);
+    }
+
+    void ui_image(int img_id, float x, float y, float w, float h, uint8_t alpha = 255) {
+        if (w <= 0.0f || h <= 0.0f) return;
+        GLuint tex = about_tex_bridge;
+        bool flip_v = false;
+        switch (img_id) {
+            case 0: tex = usa_icon_tex; break;
+            case 1: tex = about_tex_bridge; break;
+            case 2: tex = about_tex_highway; break;
+            case 3:
+                if (has_live_race_shot && live_race_tex) { tex = live_race_tex; flip_v = true; }
+                else if (scene_color_tex && fbo_w > 0)   { tex = scene_color_tex; flip_v = true; }
+                else                                     { tex = about_tex_bridge; }
+                break;
+            case 4:
+                if (scene_color_tex && fbo_w > 0) { tex = scene_color_tex; flip_v = true; }
+                else                              { tex = about_tex_highway; }
+                break;
+            default: break;
+        }
+        if (!tex) return;
+        qol::Color4 tint{255, 255, 255, alpha};
+        push_ui_quad(1, tex, x, y, x + w, y + h,
+                     0.0f, flip_v ? 1.0f : 0.0f, 1.0f, flip_v ? 0.0f : 1.0f,
+                     tint, tint, tint, tint);
+    }
+
+    float ui_measure_text(float px_size, const char* text) const {
+        if (!text) return 0.0f;
+        float w = 0.0f;
+        for (const char* p = text; *p; ++p) {
+            int ch = static_cast<unsigned char>(*p);
+            if (ch < ui_font::kFirstChar || ch >= ui_font::kFirstChar + ui_font::kCharCount) ch = ' ';
+            w += ui_font::kGlyphs[ch - ui_font::kFirstChar].adv * px_size;
+        }
+        return w;
+    }
+
+    void ui_text(float x, float y, float px_size, const char* text, qol::Color4 col, bool shadow = true) {
+        if (!text || !*text || !ui_font_tex) return;
+        const float baseline_y = y + px_size * 0.78f;
+        const float inv_w = 1.0f / static_cast<float>(ui_font::kAtlasW);
+        const float inv_h = 1.0f / static_cast<float>(ui_font::kAtlasH);
+        const float cell_u = static_cast<float>(ui_font::kCellPx) * inv_w;
+        const float cell_v = static_cast<float>(ui_font::kCellPx) * inv_h;
+
+        auto emit_pass = [&](float ox, float oy, qol::Color4 c) {
+            float pen_x = x + ox;
+            for (const char* p = text; *p; ++p) {
+                int ch = static_cast<unsigned char>(*p);
+                if (ch < ui_font::kFirstChar || ch >= ui_font::kFirstChar + ui_font::kCharCount) ch = ' ';
+                const auto& g = ui_font::kGlyphs[ch - ui_font::kFirstChar];
+                if (ch != ' ') {
+                    float gx0 = pen_x + g.xoff * px_size;
+                    float gy0 = baseline_y + oy + g.yoff * px_size;
+                    float gsz = g.size * px_size;
+                    float u0 = static_cast<float>(g.u0) * inv_w;
+                    float v0 = static_cast<float>(g.v0) * inv_h;
+                    push_ui_quad(2, ui_font_tex, gx0, gy0, gx0 + gsz, gy0 + gsz,
+                                 u0, v0, u0 + cell_u, v0 + cell_v, c, c, c, c);
+                }
+                pen_x += g.adv * px_size;
+            }
+        };
+
+        if (shadow) {
+            float sh = std::max(1.0f, px_size * 0.065f);
+            uint8_t sa = static_cast<uint8_t>((static_cast<int>(col.a) * 185) / 255);
+            emit_pass(sh, sh, qol::Color4{6, 4, 14, sa});
+        }
+        emit_pass(0.0f, 0.0f, col);
+    }
+
+    qol::UiPainter make_ui_painter() {
+        qol::UiPainter p{};
+        p.grad_rect = [this](float x, float y, float w, float h,
+                             qol::Color4 tl, qol::Color4 tr, qol::Color4 br, qol::Color4 bl) {
+            ui_grad_rect(x, y, w, h, tl, tr, br, bl);
+        };
+        p.fill_rect = [this](float x, float y, float w, float h, qol::Color4 c) {
+            ui_fill_rect(x, y, w, h, c);
+        };
+        p.image = [this](int img_id, float x, float y, float w, float h, uint8_t alpha) {
+            ui_image(img_id, x, y, w, h, alpha);
+        };
+        p.text = [this](float x, float y, float px_size, const char* txt, qol::Color4 c, bool shadow) {
+            ui_text(x, y, px_size, txt, c, shadow);
+        };
+        p.measure_text = [this](float px_size, const char* txt) -> float {
+            return ui_measure_text(px_size, txt);
+        };
+        p.has_live_race = has_live_race_shot;
+        return p;
     }
 
     void flush_ui(int win_w, int win_h) {
-        if (ui_verts.empty()) return;
+        if (ui_verts.empty() || ui_batches.empty()) return;
         glViewport(0, 0, win_w, win_h);
         glDisable(GL_DEPTH_TEST);
         glDisable(GL_CULL_FACE);
@@ -1567,11 +1800,20 @@ void main() {
 
         fn::UseProgram(ui_prog);
         fn::Uniform2f(loc_ui_res, static_cast<float>(win_w), static_cast<float>(win_h));
+        fn::Uniform1i(loc_ui_tex, 0);
+        fn::ActiveTexture(GL_TEXTURE0);
         fn::BindVertexArray(ui_vao);
         fn::BindBuffer(GL_ARRAY_BUFFER, ui_vbo);
         fn::BufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(ui_verts.size() * sizeof(UiVert)),
                        ui_verts.data(), GL_STREAM_DRAW);
-        glDrawArrays(GL_TRIANGLES, 0, static_cast<GLsizei>(ui_verts.size()));
+
+        for (const auto& b : ui_batches) {
+            fn::Uniform1i(loc_ui_mode, b.mode);
+            if (b.mode != 0) {
+                glBindTexture(GL_TEXTURE_2D, b.tex ? b.tex : white_tex);
+            }
+            glDrawArrays(GL_TRIANGLES, static_cast<GLint>(b.first), static_cast<GLsizei>(b.count));
+        }
         fn::BindVertexArray(0);
     }
 
@@ -1583,6 +1825,14 @@ void main() {
             fn::DeleteFramebuffers(1, &snap_fbo);
             glDeleteTextures(1, &snap_color_tex);
         }
+        if (live_race_fbo) {
+            fn::DeleteFramebuffers(1, &live_race_fbo);
+            glDeleteTextures(1, &live_race_tex);
+        }
+        if (ui_font_tex) glDeleteTextures(1, &ui_font_tex);
+        if (usa_icon_tex) glDeleteTextures(1, &usa_icon_tex);
+        if (about_tex_bridge) glDeleteTextures(1, &about_tex_bridge);
+        if (about_tex_highway) glDeleteTextures(1, &about_tex_highway);
         if (legacy_tex) glDeleteTextures(1, &legacy_tex);
         if (white_tex) glDeleteTextures(1, &white_tex);
         if (scene_vbo) fn::DeleteBuffers(1, &scene_vbo);

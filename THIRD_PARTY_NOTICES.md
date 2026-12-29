@@ -34,6 +34,11 @@ This project builds a native Windows and Linux executable locally from a user-su
 - **License**: zlib License
 - Linked dynamically against the system/MSYS2 SDL2 installation.
 
+### DejaVu Sans Bold (Embedded 4K SDF Font Atlas)
+- **Location**: `src/host/ui_font_sdf.hpp` (derived Signed Distance Field glyph atlas)
+- **Upstream**: https://dejavu-fonts.github.io/
+- **License**: Bitstream Vera Fonts / Arev Fonts permissive license (free to use, modify, and redistribute with copyright notice).
+
 ### Toolchain Runtime Libraries
 - On Linux, links against system `libstdc++`, `libgcc`, `pthread`, `dl`, and `SDL2`.
 - On Windows (MSYS2 UCRT64), links against MSYS2 UCRT64 `SDL2` and GCC runtime libraries (`libgcc_s_seh-1`, `libstdc++-6`, `libwinpthread-1`, `libiconv-2`). No MinGW/SDL2 DLLs are distributed in this source repository.

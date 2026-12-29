@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cctype>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -13,6 +14,19 @@
 #include <string>
 
 namespace qol {
+
+struct Color4 {
+    uint8_t r, g, b, a;
+};
+
+struct UiPainter {
+    std::function<void(float x, float y, float w, float h, Color4 tl, Color4 tr, Color4 br, Color4 bl)> grad_rect;
+    std::function<void(float x, float y, float w, float h, Color4 c)> fill_rect;
+    std::function<void(int img_id, float x, float y, float w, float h, uint8_t alpha)> image;
+    std::function<void(float x, float y, float px_size, const char* text, Color4 c, bool shadow)> text;
+    std::function<float(float px_size, const char* text)> measure_text;
+    bool has_live_race = false;
+};
 
 enum AspectMode : int {
     ASPECT_16_9 = 0,
@@ -48,7 +62,7 @@ enum FogMode : int {
 };
 
 struct Settings {
-    bool fullscreen = false;
+    bool fullscreen = true;  // Start in Fullscreen mode by default
     int aspect_mode = ASPECT_16_9;
     // 1=240p, 2=480p, 3=720p, 4=1080p, 5=Native (Auto up to 4K), 6=1440p (2K), 7=2160p (4K UHD)
     int res_scale = 5;
@@ -122,7 +136,55 @@ struct Settings {
     }
 };
 
+// ============================================================================
+// Authentic Cruis'n USA N64 SSEQ Soundtrack Table (13 Playable Tracks)
+// Verified directly from ROM radio table (0x05B35C) & SSEQ bank (159..172)
+// ============================================================================
+struct JukeboxTrack {
+    int seq_id;
+    const char* title;
+    const char* tag;
+    const char* where;
+    const char* style;
+};
+
+static constexpr int kJukeboxTrackCount = 13;
+inline constexpr JukeboxTrack kJukeboxTracks[kJukeboxTrackCount] = {
+    {159, "Cruis'n USA Theme",  "SEQ #159", "Title & Attract Screen",     "Iconic Arcade Anthem"},
+    {167, "Surfari Monster",    "SEQ #167", "Radio Ch. 1 (US 101 / West)","High-Energy Surf Rock"},
+    {169, "Redline Shuffle",    "SEQ #169", "Radio Ch. 2 (Midwest / City)","Driving Blues-Rock Shuffle"},
+    {163, "House Special",      "SEQ #163", "Radio Ch. 3 (LA / Chicago)", "90s Arcade Club House"},
+    {171, "Deadwood Ride",      "SEQ #171", "Radio Ch. 4 (Canyon / West)","Wild West Country-Rock"},
+    {170, "Tubular Surf",       "SEQ #170", "Radio Ch. 5 (California)",   "Pacific Coast Surf Guitar"},
+    {168, "Roadkill Jam",       "SEQ #168", "Radio Ch. 6 (Highway)",      "Full-Throttle Highway Rock"},
+    {161, "Bluegrass Boogie",   "SEQ #161", "Menus / Select & Radio Ch. 7","Upbeat Americana Bluegrass"},
+    {162, "Checkpoint Finish",  "SEQ #162", "Post-Race / Goal Results",   "High-Speed Victory Groove"},
+    {160, "Continue / Buy-In",  "SEQ #160", "Continue / High Score Card", "Arcade Countdown Beat"},
+    {164, "Trophy Fanfare",     "SEQ #164", "Stage Victory Celebration",  "Short Podium Fanfare"},
+    {165, "White House Ending", "SEQ #165", "Washington D.C. / Credits",  "Grand Coast-to-Coast Finale"},
+    {172, "Time Up / Game Over","SEQ #172", "Race Timeout / Finish",      "Classic Arcade Outro"},
+};
+
+struct JukeboxState {
+    std::atomic<bool> active{false};
+    std::atomic<bool> playing{false};
+    std::atomic<int> playing_idx{-1};
+    std::atomic<int> pending_cmd{0};    // 0=none, 1=play track index, 2=stop
+    std::atomic<int> pending_idx{0};
+
+    void request_play(int idx) {
+        int clamped = std::clamp(idx, 0, kJukeboxTrackCount - 1);
+        pending_idx.store(clamped, std::memory_order_relaxed);
+        pending_cmd.store(1, std::memory_order_release);
+    }
+
+    void request_stop() {
+        pending_cmd.store(2, std::memory_order_release);
+    }
+};
+
 inline Settings g_settings{};
+inline JukeboxState g_jukebox{};
 inline std::atomic<uint32_t> g_settings_gen{1};
 inline std::atomic<bool> g_menu_open{false};
 inline std::atomic<bool> g_quit_requested{false};
@@ -204,94 +266,36 @@ inline SDL_Rect compute_present_rect(int win_w, int win_h, const Settings& s) {
     return SDL_Rect{(win_w - dst_w) / 2, (win_h - dst_h) / 2, dst_w, dst_h};
 }
 
-// Minimal 5x7 uppercase/ASCII bitmap font for crisp zero-dependency overlay UI.
-inline const uint8_t* glyph_5x7(char c) {
-    c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
-    static constexpr uint8_t kBlank[7] = {0,0,0,0,0,0,0};
-    switch (c) {
-        case 'A': { static constexpr uint8_t g[7]={0x0E,0x11,0x11,0x1F,0x11,0x11,0x11}; return g; }
-        case 'B': { static constexpr uint8_t g[7]={0x1E,0x11,0x11,0x1E,0x11,0x11,0x1E}; return g; }
-        case 'C': { static constexpr uint8_t g[7]={0x0E,0x11,0x10,0x10,0x10,0x11,0x0E}; return g; }
-        case 'D': { static constexpr uint8_t g[7]={0x1C,0x12,0x11,0x11,0x11,0x12,0x1C}; return g; }
-        case 'E': { static constexpr uint8_t g[7]={0x1F,0x10,0x10,0x1E,0x10,0x10,0x1F}; return g; }
-        case 'F': { static constexpr uint8_t g[7]={0x1F,0x10,0x10,0x1E,0x10,0x10,0x10}; return g; }
-        case 'G': { static constexpr uint8_t g[7]={0x0E,0x11,0x10,0x17,0x11,0x11,0x0F}; return g; }
-        case 'H': { static constexpr uint8_t g[7]={0x11,0x11,0x11,0x1F,0x11,0x11,0x11}; return g; }
-        case 'I': { static constexpr uint8_t g[7]={0x0E,0x04,0x04,0x04,0x04,0x04,0x0E}; return g; }
-        case 'J': { static constexpr uint8_t g[7]={0x07,0x02,0x02,0x02,0x12,0x12,0x0C}; return g; }
-        case 'K': { static constexpr uint8_t g[7]={0x11,0x12,0x14,0x18,0x14,0x12,0x11}; return g; }
-        case 'L': { static constexpr uint8_t g[7]={0x10,0x10,0x10,0x10,0x10,0x10,0x1F}; return g; }
-        case 'M': { static constexpr uint8_t g[7]={0x11,0x1B,0x15,0x15,0x11,0x11,0x11}; return g; }
-        case 'N': { static constexpr uint8_t g[7]={0x11,0x19,0x15,0x13,0x11,0x11,0x11}; return g; }
-        case 'O': { static constexpr uint8_t g[7]={0x0E,0x11,0x11,0x11,0x11,0x11,0x0E}; return g; }
-        case 'P': { static constexpr uint8_t g[7]={0x1E,0x11,0x11,0x1E,0x10,0x10,0x10}; return g; }
-        case 'Q': { static constexpr uint8_t g[7]={0x0E,0x11,0x11,0x11,0x15,0x12,0x0D}; return g; }
-        case 'R': { static constexpr uint8_t g[7]={0x1E,0x11,0x11,0x1E,0x14,0x12,0x11}; return g; }
-        case 'S': { static constexpr uint8_t g[7]={0x0F,0x10,0x10,0x0E,0x01,0x01,0x1E}; return g; }
-        case 'T': { static constexpr uint8_t g[7]={0x1F,0x04,0x04,0x04,0x04,0x04,0x04}; return g; }
-        case 'U': { static constexpr uint8_t g[7]={0x11,0x11,0x11,0x11,0x11,0x11,0x0E}; return g; }
-        case 'V': { static constexpr uint8_t g[7]={0x11,0x11,0x11,0x11,0x11,0x0A,0x04}; return g; }
-        case 'W': { static constexpr uint8_t g[7]={0x11,0x11,0x11,0x15,0x15,0x1B,0x11}; return g; }
-        case 'X': { static constexpr uint8_t g[7]={0x11,0x11,0x0A,0x04,0x0A,0x11,0x11}; return g; }
-        case 'Y': { static constexpr uint8_t g[7]={0x11,0x11,0x0A,0x04,0x04,0x04,0x04}; return g; }
-        case 'Z': { static constexpr uint8_t g[7]={0x1F,0x01,0x02,0x04,0x08,0x10,0x1F}; return g; }
-        case '0': { static constexpr uint8_t g[7]={0x0E,0x11,0x13,0x15,0x19,0x11,0x0E}; return g; }
-        case '1': { static constexpr uint8_t g[7]={0x04,0x0C,0x04,0x04,0x04,0x04,0x0E}; return g; }
-        case '2': { static constexpr uint8_t g[7]={0x0E,0x11,0x01,0x06,0x08,0x10,0x1F}; return g; }
-        case '3': { static constexpr uint8_t g[7]={0x1E,0x01,0x01,0x0E,0x01,0x01,0x1E}; return g; }
-        case '4': { static constexpr uint8_t g[7]={0x02,0x06,0x0A,0x12,0x1F,0x02,0x02}; return g; }
-        case '5': { static constexpr uint8_t g[7]={0x1F,0x10,0x1E,0x01,0x01,0x11,0x0E}; return g; }
-        case '6': { static constexpr uint8_t g[7]={0x06,0x08,0x10,0x1E,0x11,0x11,0x0E}; return g; }
-        case '7': { static constexpr uint8_t g[7]={0x1F,0x01,0x02,0x04,0x08,0x08,0x08}; return g; }
-        case '8': { static constexpr uint8_t g[7]={0x0E,0x11,0x11,0x0E,0x11,0x11,0x0E}; return g; }
-        case '9': { static constexpr uint8_t g[7]={0x0E,0x11,0x11,0x0F,0x01,0x02,0x0C}; return g; }
-        case ':': { static constexpr uint8_t g[7]={0x00,0x04,0x04,0x00,0x04,0x04,0x00}; return g; }
-        case '-': { static constexpr uint8_t g[7]={0x00,0x00,0x00,0x1F,0x00,0x00,0x00}; return g; }
-        case '+': { static constexpr uint8_t g[7]={0x00,0x04,0x04,0x1F,0x04,0x04,0x00}; return g; }
-        case '.': { static constexpr uint8_t g[7]={0x00,0x00,0x00,0x00,0x00,0x0C,0x0C}; return g; }
-        case '/': { static constexpr uint8_t g[7]={0x01,0x02,0x02,0x04,0x08,0x08,0x10}; return g; }
-        case '(': { static constexpr uint8_t g[7]={0x02,0x04,0x08,0x08,0x08,0x04,0x02}; return g; }
-        case ')': { static constexpr uint8_t g[7]={0x08,0x04,0x02,0x02,0x02,0x04,0x08}; return g; }
-        case '[': { static constexpr uint8_t g[7]={0x0E,0x08,0x08,0x08,0x08,0x08,0x0E}; return g; }
-        case ']': { static constexpr uint8_t g[7]={0x0E,0x02,0x02,0x02,0x02,0x02,0x0E}; return g; }
-        case '<': { static constexpr uint8_t g[7]={0x02,0x04,0x08,0x10,0x08,0x04,0x02}; return g; }
-        case '>': { static constexpr uint8_t g[7]={0x08,0x04,0x02,0x01,0x02,0x04,0x08}; return g; }
-        case '\'': { static constexpr uint8_t g[7]={0x04,0x04,0x00,0x00,0x00,0x00,0x00}; return g; }
-        case '|': { static constexpr uint8_t g[7]={0x04,0x04,0x04,0x04,0x04,0x04,0x04}; return g; }
-        case '!': { static constexpr uint8_t g[7]={0x04,0x04,0x04,0x04,0x04,0x00,0x04}; return g; }
-        case '?': { static constexpr uint8_t g[7]={0x0E,0x11,0x01,0x06,0x04,0x00,0x04}; return g; }
-        case '=': { static constexpr uint8_t g[7]={0x00,0x00,0x1F,0x00,0x1F,0x00,0x00}; return g; }
-        case ',': { static constexpr uint8_t g[7]={0x00,0x00,0x00,0x00,0x04,0x04,0x08}; return g; }
-        default: return kBlank;
-    }
-}
-
-using RectFn = std::function<void(int x, int y, int w, int h, uint8_t r, uint8_t g, uint8_t b, uint8_t a)>;
-
-inline void draw_text_cb(const RectFn& fill_rect, int x, int y, int scale, const char* text, SDL_Color col) {
-    int cx = x;
-    for (const char* p = text; *p; ++p) {
-        const uint8_t* rows = glyph_5x7(*p);
-        for (int row = 0; row < 7; ++row) {
-            uint8_t bits = rows[row];
-            for (int col_i = 0; col_i < 5; ++col_i) {
-                if (bits & (1u << (4 - col_i))) {
-                    fill_rect(cx + col_i * scale, y + row * scale, scale, scale, col.r, col.g, col.b, col.a);
-                }
-            }
-        }
-        cx += 6 * scale;
-    }
-}
-
+// ============================================================================
+// Cruis'n USA 3D Metallic Sunset Chrome & Cherry-Red Americana 4K Menu
+// ============================================================================
 struct MenuState {
-    static constexpr int kItemCount = 15;
+    static constexpr int kPageSettings    = 0;
+    static constexpr int kPageUnlockables = 1;
+    static constexpr int kPageJukebox     = 2;
+    static constexpr int kPageAbout       = 3;
+
+    static constexpr int kItemCount       = 17;
     static constexpr int kUnlockItemCount = 4;
-    int page = 0;  // 0 = Main Settings, 1 = Unlockables sub-menu
+    static constexpr int kAboutTabCount   = 4;
+
+    int page = kPageSettings;
     int selected = 0;
     int unlock_selected = 0;
+    int jukebox_selected = 0;
+    int about_tab = 0;
     uint32_t last_pad_nav_ms = 0;
     bool prev_toggle_btn = false;
+
+    void set_page(int new_page) {
+        page = std::clamp(new_page, 0, 3);
+        g_jukebox.active.store(page == kPageJukebox, std::memory_order_release);
+    }
+
+    void close_menu() {
+        g_jukebox.active.store(false, std::memory_order_release);
+        g_menu_open.store(false, std::memory_order_release);
+    }
 
     static int cycle_res_scale(int cur, int dir) {
         static constexpr int kOrder[7] = {1, 2, 3, 4, 6, 7, 5};
@@ -305,18 +309,18 @@ struct MenuState {
 
     static const char* res_scale_label(int v) {
         switch (v) {
-            case 1: return "240P (1X N64)";
-            case 2: return "480P (2X)";
-            case 3: return "720P (HD)";
-            case 4: return "1080P (FULL HD)";
-            case 6: return "1440P (2K QHD)";
-            case 7: return "2160P (4K UHD)";
-            case 5: default: return "NATIVE (AUTO)";
+            case 1: return "240p (1x N64)";
+            case 2: return "480p (2x)";
+            case 3: return "720p (HD)";
+            case 4: return "1080p (Full HD)";
+            case 6: return "1440p (2K QHD)";
+            case 7: return "2160p (4K UHD)";
+            case 5: default: return "Native (Auto 4K)";
         }
     }
 
     void adjust(int dir, Settings& s, SDL_Window* win) {
-        if (page == 1) {
+        if (page == kPageUnlockables) {
             bool changed = true;
             switch (unlock_selected) {
                 case 0: s.unlock_tracks = !s.unlock_tracks; break;
@@ -324,7 +328,7 @@ struct MenuState {
                 case 2: s.unlock_secret_cars = !s.unlock_secret_cars; break;
                 case 3:
                     changed = false;
-                    if (dir == 0 || dir < 0) page = 0;
+                    if (dir == 0 || dir < 0) set_page(kPageSettings);
                     break;
                 default: changed = false; break;
             }
@@ -335,59 +339,84 @@ struct MenuState {
             return;
         }
 
+        if (page == kPageJukebox) {
+            if (dir != 0) {
+                jukebox_selected = (jukebox_selected + (dir > 0 ? 1 : kJukeboxTrackCount - 1)) % kJukeboxTrackCount;
+                g_jukebox.request_play(jukebox_selected);
+            } else {
+                g_jukebox.request_play(jukebox_selected);
+            }
+            return;
+        }
+
+        if (page == kPageAbout) {
+            if (dir != 0) {
+                about_tab = (about_tab + (dir > 0 ? 1 : kAboutTabCount - 1)) % kAboutTabCount;
+            }
+            return;
+        }
+
         bool changed = true;
         switch (selected) {
-            case 0:  // Display Mode
+            case 0:
                 s.fullscreen = !s.fullscreen;
-                SDL_SetWindowFullscreen(win, s.fullscreen ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0);
+                if (win) SDL_SetWindowFullscreen(win, s.fullscreen ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0);
                 break;
-            case 1:  // Aspect Ratio (16:9 Widescreen / 4:3 Original)
+            case 1:
                 s.aspect_mode = (s.aspect_mode + 1) % 2;
                 break;
-            case 2:  // Internal Resolution (up to 4K UHD + Native Auto 4K)
+            case 2:
                 s.res_scale = cycle_res_scale(s.res_scale, dir);
                 break;
-            case 3:  // Hardware 4x MSAA Anti-Aliasing
+            case 3:
                 s.msaa_4x = !s.msaa_4x;
                 break;
-            case 4:  // Frame Rate
+            case 4:
                 s.fps_mode = (s.fps_mode + 1) % 2;
                 break;
-            case 5:  // Texture Filtering
+            case 5:
                 s.tex_filter = (s.tex_filter + 1) % 2;
                 break;
-            case 6:  // Texture Detail
+            case 6:
                 s.tex_detail = (s.tex_detail + (dir > 0 ? 1 : 2)) % 3;
                 break;
-            case 7:  // Arcade Color & Lighting
+            case 7:
                 s.color_mode = (s.color_mode + (dir > 0 ? 1 : 2)) % 3;
                 break;
-            case 8:  // Distance Fog
+            case 8:
                 s.fog_mode = (s.fog_mode + (dir > 0 ? 1 : 2)) % 3;
                 break;
-            case 9:  // Open Unlockables Sub-Menu
-                changed = false;
-                if (dir >= 0) {
-                    page = 1;
-                    unlock_selected = 0;
-                }
-                break;
-            case 10: // HD Texture Packs
+            case 9:
                 s.hd_textures = !s.hd_textures;
                 break;
-            case 11: // Dump Textures
+            case 10:
                 s.dump_textures = !s.dump_textures;
                 break;
-            case 12: // Show FPS
+            case 11:
                 s.show_fps = !s.show_fps;
                 break;
-            case 13: // Preset toggle
+            case 12:
+                changed = false;
+                if (dir >= 0) {
+                    unlock_selected = 0;
+                    set_page(kPageUnlockables);
+                }
+                break;
+            case 13:
+                changed = false;
+                if (dir >= 0) set_page(kPageJukebox);
+                break;
+            case 14:
+                changed = false;
+                if (dir >= 0) set_page(kPageAbout);
+                break;
+            case 15:
                 if (dir >= 0) s.apply_arcade_preset();
                 else s.apply_classic_preset();
                 break;
-            case 14: // Resume
+            case 16:
                 changed = false;
-                if (dir == 0) g_menu_open.store(false, std::memory_order_release);
+                if (dir == 0) close_menu();
                 break;
             default:
                 changed = false;
@@ -402,65 +431,125 @@ struct MenuState {
     bool handle_key(SDL_Keycode key, SDL_Keymod mod, Settings& s, SDL_Window* win) {
         if (key == SDLK_F11 || (key == SDLK_RETURN && (mod & KMOD_ALT))) {
             s.fullscreen = !s.fullscreen;
-            SDL_SetWindowFullscreen(win, s.fullscreen ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0);
+            if (win) SDL_SetWindowFullscreen(win, s.fullscreen ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0);
             g_settings_gen.fetch_add(1, std::memory_order_release);
             save_settings(s);
             return true;
         }
         if (key == SDLK_F1 || key == SDLK_ESCAPE) {
-            if (g_menu_open.load(std::memory_order_acquire) && page == 1) {
-                page = 0;
+            if (g_menu_open.load(std::memory_order_acquire) && page != kPageSettings) {
+                set_page(kPageSettings);
                 return true;
             }
             bool now_open = !g_menu_open.load(std::memory_order_acquire);
-            if (now_open) page = 0;
-            g_menu_open.store(now_open, std::memory_order_release);
+            if (now_open) {
+                set_page(kPageSettings);
+                g_menu_open.store(true, std::memory_order_release);
+            } else {
+                close_menu();
+            }
             return true;
         }
         if (!g_menu_open.load(std::memory_order_acquire)) {
             return false;
         }
-        const int count = (page == 1) ? kUnlockItemCount : kItemCount;
-        int& cur = (page == 1) ? unlock_selected : selected;
-        if (key == SDLK_UP || key == SDLK_w) {
-            cur = (cur + count - 1) % count;
+
+        if (key == SDLK_TAB) {
+            int dir = (mod & KMOD_SHIFT) ? 3 : 1;
+            set_page((page + dir) % 4);
             return true;
         }
-        if (key == SDLK_DOWN || key == SDLK_s) {
-            cur = (cur + 1) % count;
+        if (key == SDLK_PAGEDOWN) { set_page((page + 1) % 4); return true; }
+        if (key == SDLK_PAGEUP)   { set_page((page + 3) % 4); return true; }
+
+        if (page == kPageAbout) {
+            if (key == SDLK_LEFT || key == SDLK_a) { about_tab = (about_tab + kAboutTabCount - 1) % kAboutTabCount; return true; }
+            if (key == SDLK_RIGHT || key == SDLK_d || key == SDLK_SPACE || key == SDLK_RETURN) { about_tab = (about_tab + 1) % kAboutTabCount; return true; }
+            if (key == SDLK_1) { about_tab = 0; return true; }
+            if (key == SDLK_2) { about_tab = 1; return true; }
+            if (key == SDLK_3) { about_tab = 2; return true; }
+            if (key == SDLK_4) { about_tab = 3; return true; }
+            if (key == SDLK_BACKSPACE) { set_page(kPageSettings); return true; }
+            if (key == SDLK_q) { g_quit_requested.store(true, std::memory_order_release); return true; }
             return true;
         }
-        if (key == SDLK_LEFT || key == SDLK_a) {
-            adjust(-1, s, win);
+
+        if (page == kPageJukebox) {
+            if (key == SDLK_UP || key == SDLK_w)   { jukebox_selected = (jukebox_selected + kJukeboxTrackCount - 1) % kJukeboxTrackCount; return true; }
+            if (key == SDLK_DOWN)                  { jukebox_selected = (jukebox_selected + 1) % kJukeboxTrackCount; return true; }
+            if (key == SDLK_LEFT || key == SDLK_a) { adjust(-1, s, win); return true; }
+            if (key == SDLK_RIGHT || key == SDLK_d){ adjust(+1, s, win); return true; }
+            if (key == SDLK_RETURN || key == SDLK_SPACE) { g_jukebox.request_play(jukebox_selected); return true; }
+            if (key == SDLK_s || key == SDLK_x)    { g_jukebox.request_stop(); return true; }
+            if (key == SDLK_BACKSPACE)             { set_page(kPageSettings); return true; }
+            if (key == SDLK_q)                     { g_quit_requested.store(true, std::memory_order_release); return true; }
             return true;
         }
-        if (key == SDLK_RIGHT || key == SDLK_d) {
-            adjust(+1, s, win);
-            return true;
-        }
-        if (key == SDLK_BACKSPACE && page == 1) {
-            page = 0;
-            return true;
-        }
+
+        const int count = (page == kPageUnlockables) ? kUnlockItemCount : kItemCount;
+        int& cur = (page == kPageUnlockables) ? unlock_selected : selected;
+        if (key == SDLK_UP || key == SDLK_w)   { cur = (cur + count - 1) % count; return true; }
+        if (key == SDLK_DOWN || key == SDLK_s) { cur = (cur + 1) % count; return true; }
+        if (key == SDLK_LEFT || key == SDLK_a) { adjust(-1, s, win); return true; }
+        if (key == SDLK_RIGHT || key == SDLK_d){ adjust(+1, s, win); return true; }
+        if (key == SDLK_BACKSPACE && page != kPageSettings) { set_page(kPageSettings); return true; }
         if (key == SDLK_RETURN || key == SDLK_SPACE) {
-            if (page == 1) {
-                if (unlock_selected == 3) page = 0;
+            if (page == kPageUnlockables) {
+                if (unlock_selected == 3) set_page(kPageSettings);
                 else adjust(+1, s, win);
-            } else if (selected == 14) {
-                g_menu_open.store(false, std::memory_order_release);
-            } else if (selected == 9) {
-                page = 1;
-                unlock_selected = 0;
+            } else if (selected == 16) {
+                close_menu();
+            } else if (selected == 12 || selected == 13 || selected == 14) {
+                adjust(0, s, win);
             } else {
                 adjust(+1, s, win);
             }
             return true;
         }
-        if (key == SDLK_q) {
-            g_quit_requested.store(true, std::memory_order_release);
-            return true;
-        }
+        if (key == SDLK_q) { g_quit_requested.store(true, std::memory_order_release); return true; }
         return true;
+    }
+
+    void handle_pad_nav(bool up, bool dn, bool lf, bool rt, bool lb, bool rb,
+                        bool btn_a, bool btn_b, bool btn_x, Settings& s, SDL_Window* win) {
+        uint32_t now = SDL_GetTicks();
+        if (now - last_pad_nav_ms < 160u) return;
+
+        if (lb) { set_page((page + 3) % 4); last_pad_nav_ms = now; return; }
+        if (rb) { set_page((page + 1) % 4); last_pad_nav_ms = now; return; }
+
+        if (page == kPageAbout) {
+            if (lf) { about_tab = (about_tab + kAboutTabCount - 1) % kAboutTabCount; last_pad_nav_ms = now; }
+            else if (rt || btn_a) { about_tab = (about_tab + 1) % kAboutTabCount; last_pad_nav_ms = now; }
+            else if (btn_b) { set_page(kPageSettings); last_pad_nav_ms = now; }
+            return;
+        }
+        if (page == kPageJukebox) {
+            if (up) { jukebox_selected = (jukebox_selected + kJukeboxTrackCount - 1) % kJukeboxTrackCount; last_pad_nav_ms = now; }
+            else if (dn) { jukebox_selected = (jukebox_selected + 1) % kJukeboxTrackCount; last_pad_nav_ms = now; }
+            else if (lf) { adjust(-1, s, win); last_pad_nav_ms = now; }
+            else if (rt) { adjust(+1, s, win); last_pad_nav_ms = now; }
+            else if (btn_a) { g_jukebox.request_play(jukebox_selected); last_pad_nav_ms = now; }
+            else if (btn_x) { g_jukebox.request_stop(); last_pad_nav_ms = now; }
+            else if (btn_b) { set_page(kPageSettings); last_pad_nav_ms = now; }
+            return;
+        }
+
+        const int count = (page == kPageUnlockables) ? kUnlockItemCount : kItemCount;
+        int& cur = (page == kPageUnlockables) ? unlock_selected : selected;
+        if (up) { cur = (cur + count - 1) % count; last_pad_nav_ms = now; }
+        else if (dn) { cur = (cur + 1) % count; last_pad_nav_ms = now; }
+        else if (lf) { adjust(-1, s, win); last_pad_nav_ms = now; }
+        else if (rt) { adjust(+1, s, win); last_pad_nav_ms = now; }
+        else if (btn_a) {
+            if (page == kPageUnlockables) adjust(unlock_selected == 3 ? 0 : +1, s, win);
+            else adjust((selected == 12 || selected == 13 || selected == 14 || selected == 16) ? 0 : +1, s, win);
+            last_pad_nav_ms = now;
+        } else if (btn_b) {
+            if (page != kPageSettings) set_page(kPageSettings);
+            else close_menu();
+            last_pad_nav_ms = now;
+        }
     }
 
     void poll_gamepad(SDL_GameController* ctrl, Settings& s, SDL_Window* win) {
@@ -470,39 +559,25 @@ struct MenuState {
         const bool toggle = back && start;
         if (toggle && !prev_toggle_btn) {
             bool now_open = !g_menu_open.load(std::memory_order_acquire);
-            if (now_open) page = 0;
-            g_menu_open.store(now_open, std::memory_order_release);
+            if (now_open) { set_page(kPageSettings); g_menu_open.store(true, std::memory_order_release); }
+            else close_menu();
         }
         prev_toggle_btn = toggle;
         if (!g_menu_open.load(std::memory_order_acquire)) return;
 
-        uint32_t now = SDL_GetTicks();
-        if (now - last_pad_nav_ms < 160u) return;
-
         int ly = SDL_GameControllerGetAxis(ctrl, SDL_CONTROLLER_AXIS_LEFTY);
         int lx = SDL_GameControllerGetAxis(ctrl, SDL_CONTROLLER_AXIS_LEFTX);
-        bool up = SDL_GameControllerGetButton(ctrl, SDL_CONTROLLER_BUTTON_DPAD_UP) || ly < -16000;
-        bool dn = SDL_GameControllerGetButton(ctrl, SDL_CONTROLLER_BUTTON_DPAD_DOWN) || ly > 16000;
-        bool lf = SDL_GameControllerGetButton(ctrl, SDL_CONTROLLER_BUTTON_DPAD_LEFT) || lx < -16000;
-        bool rt = SDL_GameControllerGetButton(ctrl, SDL_CONTROLLER_BUTTON_DPAD_RIGHT) || lx > 16000;
-        bool btn_a = SDL_GameControllerGetButton(ctrl, SDL_CONTROLLER_BUTTON_A) != 0;
-        bool btn_b = SDL_GameControllerGetButton(ctrl, SDL_CONTROLLER_BUTTON_B) != 0;
-
-        const int count = (page == 1) ? kUnlockItemCount : kItemCount;
-        int& cur = (page == 1) ? unlock_selected : selected;
-        if (up) { cur = (cur + count - 1) % count; last_pad_nav_ms = now; }
-        else if (dn) { cur = (cur + 1) % count; last_pad_nav_ms = now; }
-        else if (lf) { adjust(-1, s, win); last_pad_nav_ms = now; }
-        else if (rt) { adjust(+1, s, win); last_pad_nav_ms = now; }
-        else if (btn_a) {
-            if (page == 1) adjust(unlock_selected == 3 ? 0 : +1, s, win);
-            else adjust(selected == 14 ? 0 : +1, s, win);
-            last_pad_nav_ms = now;
-        } else if (btn_b) {
-            if (page == 1) page = 0;
-            else g_menu_open.store(false, std::memory_order_release);
-            last_pad_nav_ms = now;
-        }
+        handle_pad_nav(
+            SDL_GameControllerGetButton(ctrl, SDL_CONTROLLER_BUTTON_DPAD_UP) || ly < -16000,
+            SDL_GameControllerGetButton(ctrl, SDL_CONTROLLER_BUTTON_DPAD_DOWN) || ly > 16000,
+            SDL_GameControllerGetButton(ctrl, SDL_CONTROLLER_BUTTON_DPAD_LEFT) || lx < -16000,
+            SDL_GameControllerGetButton(ctrl, SDL_CONTROLLER_BUTTON_DPAD_RIGHT) || lx > 16000,
+            SDL_GameControllerGetButton(ctrl, SDL_CONTROLLER_BUTTON_LEFTSHOULDER) != 0,
+            SDL_GameControllerGetButton(ctrl, SDL_CONTROLLER_BUTTON_RIGHTSHOULDER) != 0,
+            SDL_GameControllerGetButton(ctrl, SDL_CONTROLLER_BUTTON_A) != 0,
+            SDL_GameControllerGetButton(ctrl, SDL_CONTROLLER_BUTTON_B) != 0,
+            SDL_GameControllerGetButton(ctrl, SDL_CONTROLLER_BUTTON_X) != 0,
+            s, win);
     }
 
     void poll_joystick(SDL_Joystick* joy, Settings& s, SDL_Window* win) {
@@ -514,192 +589,874 @@ struct MenuState {
         const bool toggle = back && start;
         if (toggle && !prev_toggle_btn) {
             bool now_open = !g_menu_open.load(std::memory_order_acquire);
-            if (now_open) page = 0;
-            g_menu_open.store(now_open, std::memory_order_release);
+            if (now_open) { set_page(kPageSettings); g_menu_open.store(true, std::memory_order_release); }
+            else close_menu();
         }
         prev_toggle_btn = toggle;
         if (!g_menu_open.load(std::memory_order_acquire)) return;
-
-        uint32_t now = SDL_GetTicks();
-        if (now - last_pad_nav_ms < 160u) return;
 
         const int naxes = SDL_JoystickNumAxes(joy);
         const int lx = (naxes > 0) ? SDL_JoystickGetAxis(joy, 0) : 0;
         const int ly = (naxes > 1) ? SDL_JoystickGetAxis(joy, 1) : 0;
         const uint8_t hat = (SDL_JoystickNumHats(joy) > 0) ? SDL_JoystickGetHat(joy, 0) : 0;
-        bool up = (hat & SDL_HAT_UP) != 0 || ly < -16000;
-        bool dn = (hat & SDL_HAT_DOWN) != 0 || ly > 16000;
-        bool lf = (hat & SDL_HAT_LEFT) != 0 || lx < -16000;
-        bool rt = (hat & SDL_HAT_RIGHT) != 0 || lx > 16000;
-        bool btn_a = jbtn(0);
-        bool btn_b = jbtn(1) || jbtn(2);
+        handle_pad_nav(
+            (hat & SDL_HAT_UP) != 0 || ly < -16000,
+            (hat & SDL_HAT_DOWN) != 0 || ly > 16000,
+            (hat & SDL_HAT_LEFT) != 0 || lx < -16000,
+            (hat & SDL_HAT_RIGHT) != 0 || lx > 16000,
+            jbtn(4), jbtn(5),
+            jbtn(0), jbtn(1), jbtn(2),
+            s, win);
+    }
 
-        const int count = (page == 1) ? kUnlockItemCount : kItemCount;
-        int& cur = (page == 1) ? unlock_selected : selected;
-        if (up) { cur = (cur + count - 1) % count; last_pad_nav_ms = now; }
-        else if (dn) { cur = (cur + 1) % count; last_pad_nav_ms = now; }
-        else if (lf) { adjust(-1, s, win); last_pad_nav_ms = now; }
-        else if (rt) { adjust(+1, s, win); last_pad_nav_ms = now; }
-        else if (btn_a) {
-            if (page == 1) adjust(unlock_selected == 3 ? 0 : +1, s, win);
-            else adjust(selected == 14 ? 0 : +1, s, win);
-            last_pad_nav_ms = now;
-        } else if (btn_b) {
-            if (page == 1) page = 0;
-            else g_menu_open.store(false, std::memory_order_release);
-            last_pad_nav_ms = now;
+    // ------------------------------------------------------------------------
+    // 3D Metallic Sunset-Chrome & Americana Cherry-Red UI Primitives
+    // ------------------------------------------------------------------------
+    static void draw_bevel_box(const UiPainter& p, float x, float y, float w, float h, float b,
+                               Color4 top_c, Color4 bot_c,
+                               Color4 hi_c, Color4 lo_c) {
+        p.grad_rect(x, y, w, h, top_c, top_c, bot_c, bot_c);
+        p.fill_rect(x, y, w, b, hi_c);
+        p.fill_rect(x, y, b, h, hi_c);
+        p.fill_rect(x, y + h - b, w, b, lo_c);
+        p.fill_rect(x + w - b, y, b, h, lo_c);
+    }
+
+    static void draw_chrome_card(const UiPainter& p, float x, float y, float w, float h, float s,
+                                 Color4 top_bg = {24, 18, 46, 232}, Color4 bot_bg = {11, 10, 26, 242}) {
+        float b = std::max(1.0f, 1.5f * s);
+        p.fill_rect(x + 3.0f * s, y + 4.0f * s, w, h, {0, 0, 0, 100});
+        // Warm brushed bumper chrome bevel
+        draw_bevel_box(p, x, y, w, h, b,
+                       top_bg, bot_bg,
+                       {232, 188, 168, 175}, {36, 18, 32, 235});
+        // Subtle sunset rose-gold top gloss
+        p.grad_rect(x + b, y + b, w - 2.0f * b, h * 0.26f,
+                    {255, 200, 175, 26}, {255, 180, 155, 20},
+                    {255, 160, 120, 0}, {255, 160, 120, 0});
+    }
+
+    static void draw_framed_image(const UiPainter& p, int img_id, float x, float y, float w, float h,
+                                  float s, const char* caption) {
+        float b = std::max(1.5f, 2.2f * s);
+        p.fill_rect(x + 4.0f * s, y + 5.0f * s, w, h, {0, 0, 0, 135});
+        // Warm polished chrome frame
+        p.grad_rect(x, y, w, h,
+                    {246, 236, 222, 255}, {210, 190, 176, 255},
+                    {92, 74, 82, 255}, {148, 128, 132, 255});
+        p.fill_rect(x + b, y + b, w - 2.0f * b, h - 2.0f * b, {12, 8, 22, 255});
+        p.image(img_id, x + b + s, y + b + s, w - 2.0f * (b + s), h - 2.0f * (b + s), 255);
+        p.grad_rect(x + b + s, y + b + s, w - 2.0f * (b + s), (h - 2.0f * b) * 0.22f,
+                    {255, 240, 220, 32}, {255, 240, 220, 32},
+                    {255, 240, 220, 0}, {255, 240, 220, 0});
+        if (caption && *caption) {
+            float ch = 20.0f * s;
+            p.grad_rect(x + b + s, y + h - b - s - ch, w - 2.0f * (b + s), ch,
+                        {18, 8, 22, 188}, {18, 8, 22, 188},
+                        {10, 6, 16, 235}, {10, 6, 16, 235});
+            p.text(x + b + 7.0f * s, y + h - b - s - ch + 3.0f * s, 12.0f * s, caption,
+                   {255, 232, 198, 255}, true);
         }
     }
 
-    void render_cb(const RectFn& fill_rect, int win_w, int win_h, const Settings& s) const {
+    static void draw_selection_pill(const UiPainter& p, float x, float y, float w, float h, float s) {
+        float b = std::max(1.0f, 1.5f * s);
+        // California Sunset Gold -> Tangerine 3D metallic pill
+        p.fill_rect(x + 2.0f * s, y + 3.0f * s, w, h, {0, 0, 0, 115});
+        p.grad_rect(x, y, w, h,
+                    {255, 228, 108, 252}, {255, 192, 54, 252},
+                    {224, 112, 16, 252}, {244, 148, 26, 252});
+        // Glossy top chrome reflection
+        p.grad_rect(x + b, y + b, w - 2.0f * b, h * 0.45f,
+                    {255, 252, 226, 110}, {255, 248, 210, 95},
+                    {255, 220, 130, 12}, {255, 220, 130, 12});
+        p.fill_rect(x, y, w, b, {255, 248, 210, 245});
+        p.fill_rect(x, y + h - b, w, b, {146, 56, 8, 245});
+        // Route 66 Neon Turquoise racing edge tick
+        p.fill_rect(x, y, 4.0f * s, h, {42, 234, 255, 255});
+    }
+
+    // ------------------------------------------------------------------------
+    // Main 4K-Scalable 3D Metallic Cruis'n USA Menu Render Entrypoint
+    // ------------------------------------------------------------------------
+    void render(const UiPainter& p, int win_w, int win_h, const Settings& cfg, uint32_t ticks_ms) const {
         if (!g_menu_open.load(std::memory_order_acquire)) return;
 
-        fill_rect(0, 0, win_w, win_h, 4, 8, 22, 165);
+        // Warm sunset-twilight backdrop vignette over paused live game
+        p.grad_rect(0.0f, 0.0f, static_cast<float>(win_w), static_cast<float>(win_h),
+                    {14, 6, 22, 176}, {10, 8, 26, 176},
+                    {18, 6, 18, 212}, {8, 6, 20, 212});
 
-        const int scale = std::clamp(win_h / 320, 1, 6);
-        const int panel_w = std::min(win_w - 24, 380 * scale);
-        const int row_h = 12 * scale;
-        const int b = std::max(2, scale);
+        const float s = std::clamp(std::min(win_w / 1280.0f, win_h / 720.0f), 0.55f, 4.0f);
+        const float pw = 1080.0f * s;
+        const float ph = 656.0f * s;
+        const float px = (static_cast<float>(win_w) - pw) * 0.5f;
+        const float py = (static_cast<float>(win_h) - ph) * 0.5f;
+        const float bezel = std::max(2.0f, 3.5f * s);
 
-        if (page == 1) {
-            const int panel_h = std::min(win_h - 24, (kUnlockItemCount + 9) * row_h);
-            const int px = (win_w - panel_w) / 2;
-            const int py = (win_h - panel_h) / 2;
+        // Outer ambient shadow
+        p.fill_rect(px + 10.0f * s, py + 12.0f * s, pw, ph, {0, 0, 0, 160});
 
-            fill_rect(px, py, panel_w, panel_h, 12, 22, 52, 238);
-            fill_rect(px, py, panel_w, b, 255, 200, 40, 255);
-            fill_rect(px, py + panel_h - b, panel_w, b, 255, 200, 40, 255);
-            fill_rect(px, py, b, panel_h, 255, 200, 40, 255);
-            fill_rect(px + panel_w - b, py, b, panel_h, 255, 200, 40, 255);
+        // 3D Warm Brushed Bumper-Chrome Outer Metallic Chassis
+        p.grad_rect(px, py, pw, ph,
+                    {246, 238, 228, 255}, {198, 186, 182, 255},
+                    {76, 64, 78, 255}, {148, 134, 142, 255});
+        p.fill_rect(px + bezel, py + bezel, pw - 2.0f * bezel, ph - 2.0f * bezel, {12, 8, 22, 255});
+        const float ix = px + bezel + 1.5f * s;
+        const float iy = py + bezel + 1.5f * s;
+        const float iw = pw - 2.0f * (bezel + 1.5f * s);
+        const float ih = ph - 2.0f * (bezel + 1.5f * s);
+        // Deep Americana Midnight-Navy to Sunset-Plum Interior
+        p.grad_rect(ix, iy, iw, ih,
+                    {22, 16, 48, 245}, {18, 14, 42, 245},
+                    {10, 8, 24, 252}, {16, 10, 32, 250});
 
-            fill_rect(px + b, py + b, panel_w - 2 * b, row_h + 4 * scale, 185, 28, 36, 255);
-            draw_text_cb(fill_rect, px + 10 * scale, py + 4 * scale, scale,
-                         "CRUIS'N USA UNLOCKABLES  [PAUSED]", SDL_Color{255, 235, 90, 255});
+        // Subtle warm sunset-crimson sheen across upper body
+        p.grad_rect(ix, iy, iw, ih * 0.35f,
+                    {255, 110, 85, 22}, {180, 70, 120, 12},
+                    {60, 20, 60, 0}, {80, 30, 50, 0});
 
-            const char* ulabels[kUnlockItemCount] = {
-                "ALL TRACKS (14)",
-                "FASTER CARS (LV 1-4)",
-                "SECRET VEHICLES",
-                "BACK TO SETTINGS",
-            };
-            const char* uvals[kUnlockItemCount] = {
-                s.unlock_tracks ? "YES" : "NO",
-                s.unlock_upgrades ? "YES (SPEED + PAINT)" : "NO",
-                s.unlock_secret_cars ? "YES (ATV/BUS/POLICE)" : "NO",
-                "PRESS ENTER / ESC",
-            };
+        // ---------------- AMERICAN CHERRY-RED GLOSSY HEADER BAR ----------------
+        const float hdr_h = 74.0f * s;
+        p.grad_rect(ix, iy, iw, hdr_h,
+                    {188, 26, 40, 255}, {126, 14, 42, 255},
+                    {68, 10, 32, 255}, {112, 14, 30, 255});
+        // Glossy top chrome dome reflection
+        p.grad_rect(ix, iy, iw, hdr_h * 0.46f,
+                    {255, 232, 210, 48}, {255, 210, 195, 24},
+                    {255, 180, 150, 4}, {255, 180, 150, 4});
+        // California Gold + Route 66 Neon Turquoise racing pinstripes under header
+        p.grad_rect(ix, iy + hdr_h - 4.0f * s, iw, 2.5f * s,
+                    {255, 224, 96, 255}, {255, 168, 34, 255},
+                    {235, 132, 18, 255}, {255, 214, 82, 255});
+        p.grad_rect(ix, iy + hdr_h - 1.5f * s, iw, 1.5f * s,
+                    {42, 232, 255, 255}, {255, 92, 56, 255},
+                    {255, 92, 56, 255}, {42, 232, 255, 255});
 
-            const int list_y = py + row_h + 10 * scale;
-            for (int i = 0; i < kUnlockItemCount; ++i) {
-                const int ry = list_y + i * row_h;
-                const bool sel = (i == unlock_selected);
-                if (sel) {
-                    fill_rect(px + 6 * scale, ry - 2 * scale, panel_w - 12 * scale, row_h - scale, 255, 195, 30, 235);
-                }
-                const SDL_Color lcol = sel ? SDL_Color{12, 16, 36, 255} : SDL_Color{220, 232, 255, 255};
-                const SDL_Color vcol = sel ? SDL_Color{12, 16, 36, 255} : SDL_Color{255, 220, 95, 255};
-                draw_text_cb(fill_rect, px + 12 * scale, ry, scale, ulabels[i], lcol);
-                draw_text_cb(fill_rect, px + 168 * scale, ry, scale, uvals[i], vcol);
+        // Cruis'n USA 3D Emblem Icon in Header
+        const float ico_sz = 54.0f * s;
+        const float ico_x = ix + 16.0f * s;
+        const float ico_y = iy + 9.0f * s;
+        p.grad_rect(ico_x - 2.0f * s, ico_y - 2.0f * s, ico_sz + 4.0f * s, ico_sz + 4.0f * s,
+                    {255, 232, 132, 255}, {220, 148, 30, 255},
+                    {116, 62, 12, 255}, {244, 188, 66, 255});
+        p.image(0, ico_x, ico_y, ico_sz, ico_sz, 255);
+
+        // Title & Subtitle
+        p.text(ico_x + ico_sz + 14.0f * s, iy + 11.0f * s, 28.0f * s, "CRUIS'N USA",
+               {255, 232, 112, 255}, true);
+        p.text(ico_x + ico_sz + 15.0f * s, iy + 43.0f * s, 13.0f * s,
+               "N64 STATIC RECOMPILATION  v1.1.0   |   PAUSED",
+               {124, 234, 255, 255}, true);
+
+        // Top-Right 4 Navigation Tab Pills
+        static const char* kNavTabs[4] = {"SETTINGS", "UNLOCKABLES", "MUSIC PLAYER", "ABOUT GAME"};
+        const float tab_w = 126.0f * s;
+        const float tab_h = 34.0f * s;
+        const float tab_gap = 7.0f * s;
+        const float tabs_total = 4.0f * tab_w + 3.0f * tab_gap;
+        const float tabs_x0 = ix + iw - tabs_total - 16.0f * s;
+        const float tabs_y0 = iy + 18.0f * s;
+        for (int t = 0; t < 4; ++t) {
+            float tx = tabs_x0 + t * (tab_w + tab_gap);
+            bool active = (t == page);
+            if (active) {
+                draw_selection_pill(p, tx, tabs_y0, tab_w, tab_h, s);
+            } else {
+                draw_bevel_box(p, tx, tabs_y0, tab_w, tab_h, std::max(1.0f, 1.2f * s),
+                               {68, 22, 44, 225}, {34, 14, 34, 238},
+                               {226, 152, 142, 165}, {20, 6, 16, 235});
             }
-
-            const int tip_y = list_y + (kUnlockItemCount + 1) * row_h;
-            draw_text_cb(fill_rect, px + 12 * scale, tip_y, scale,
-                         "TRACK SELECT: TAB / LB SWITCHES SECRET TRACKS",
-                         SDL_Color{185, 215, 255, 255});
-            draw_text_cb(fill_rect, px + 12 * scale, tip_y + row_h, scale,
-                         "CAR SELECT: UP/DN=SPEED+PAINT  TAB/LB=ATV/BUS/COP",
-                         SDL_Color{185, 215, 255, 255});
-            draw_text_cb(fill_rect, px + 12 * scale, tip_y + 2 * row_h, scale,
-                         "SAVE-SAFE: NEVER MODIFIES YOUR CAREER SAVE!",
-                         SDL_Color{140, 230, 160, 255});
-
-            const int foot_y = py + panel_h - row_h - 4 * scale;
-            draw_text_cb(fill_rect, px + 10 * scale, foot_y, scale,
-                         "LEFT/RIGHT/ENTER:TOGGLE   ESC/BACKSPACE:BACK",
-                         SDL_Color{160, 190, 240, 255});
-            return;
+            float fsz = 12.0f * s;
+            float tw = p.measure_text(fsz, kNavTabs[t]);
+            Color4 tc = active ? Color4{22, 12, 18, 255} : Color4{252, 232, 220, 255};
+            p.text(tx + (tab_w - tw) * 0.5f, tabs_y0 + (tab_h - fsz) * 0.5f - 1.0f * s,
+                   fsz, kNavTabs[t], tc, !active);
         }
 
-        const int panel_h = std::min(win_h - 24, (kItemCount + 5) * row_h);
-        const int px = (win_w - panel_w) / 2;
-        const int py = (win_h - panel_h) / 2;
+        // ---------------- BODY CONTENT AREA ----------------
+        const float body_x = ix + 18.0f * s;
+        const float body_y = iy + hdr_h + 12.0f * s;
+        const float body_w = iw - 36.0f * s;
+        const float foot_h = 34.0f * s;
+        const float body_h = ih - hdr_h - foot_h - 22.0f * s;
 
-        fill_rect(px, py, panel_w, panel_h, 12, 22, 52, 238);
-        // Gold border
-        fill_rect(px, py, panel_w, b, 255, 200, 40, 255);
-        fill_rect(px, py + panel_h - b, panel_w, b, 255, 200, 40, 255);
-        fill_rect(px, py, b, panel_h, 255, 200, 40, 255);
-        fill_rect(px + panel_w - b, py, b, panel_h, 255, 200, 40, 255);
+        if (page == kPageSettings) {
+            render_settings_page(p, body_x, body_y, body_w, body_h, s, cfg);
+        } else if (page == kPageUnlockables) {
+            render_unlockables_page(p, body_x, body_y, body_w, body_h, s, cfg);
+        } else if (page == kPageJukebox) {
+            render_jukebox_page(p, body_x, body_y, body_w, body_h, s, ticks_ms);
+        } else {
+            render_about_page(p, body_x, body_y, body_w, body_h, s);
+        }
 
-        // Header bar
-        fill_rect(px + b, py + b, panel_w - 2 * b, row_h + 4 * scale, 185, 28, 36, 255);
-        draw_text_cb(fill_rect, px + 10 * scale, py + 4 * scale, scale,
-                     "CRUIS'N USA SETTINGS  [PAUSED]", SDL_Color{255, 235, 90, 255});
+        // ---------------- FOOTER BAR ----------------
+        const float fy = iy + ih - foot_h;
+        p.grad_rect(ix, fy, iw, foot_h,
+                    {34, 14, 32, 248}, {22, 12, 34, 248},
+                    {12, 8, 20, 255}, {18, 8, 20, 255});
+        p.fill_rect(ix, fy, iw, std::max(1.0f, 1.2f * s), {220, 140, 120, 165});
 
-        static const char* kAspects[2] = {"16:9 WIDESCREEN", "4:3 ORIGINAL"};
-        static const char* kFps[2]     = {"SMOOTH 60 FPS", "ORIGINAL N64 (30)"};
-        static const char* kFilters[2] = {"BILINEAR HD", "NEAREST"};
-        static const char* kDetails[3] = {"HD SMOOTH (4X)", "HD CRISP (2X)", "ORIGINAL N64 (1X)"};
-        static const char* kColors[3]  = {"ARCADE VIVID", "BALANCED", "ORIGINAL N64"};
-        static const char* kFog[3]     = {"ARCADE LIGHT", "ORIGINAL N64", "OFF"};
+        const char* hint = "Arrows: Navigate/Change   Enter: Select   Tab / LB-RB: Switch Section   F11: Fullscreen   F1/Esc: Resume   Q: Quit";
+        if (page == kPageJukebox) {
+            hint = "Up/Down: Choose Track   Enter/Space: Play   S/X: Stop   Left/Right: Prev/Next   Tab: Switch Section   Esc: Back";
+        } else if (page == kPageAbout) {
+            hint = "Left/Right or 1-4: Switch About Tab   Tab / LB-RB: Switch Section   Backspace/Esc: Back to Settings";
+        } else if (page == kPageUnlockables) {
+            hint = "Up/Down: Select   Left/Right/Enter: Toggle   Tab / LB-RB: Switch Section   Backspace/Esc: Back";
+        }
+        p.text(ix + 18.0f * s, fy + 9.0f * s, 12.5f * s, hint, {242, 212, 198, 255}, true);
+    }
 
-        const int ucnt = (s.unlock_tracks ? 1 : 0) + (s.unlock_upgrades ? 1 : 0) + (s.unlock_secret_cars ? 1 : 0);
-        const char* unlock_summary = (ucnt == 0) ? "OFF  [OPEN >]"
-                                   : (ucnt == 3) ? "ALL ON  [OPEN >]"
-                                                 : "CUSTOM  [OPEN >]";
+private:
+    // ------------------------------------------------------------------------
+    // PAGE 0: MAIN SETTINGS
+    // ------------------------------------------------------------------------
+    void render_settings_page(const UiPainter& p, float bx, float by, float bw, float bh,
+                              float s, const Settings& cfg) const {
+        const float left_w = bw * 0.635f;
+        const float right_x = bx + left_w + 16.0f * s;
+        const float right_w = bw - left_w - 16.0f * s;
+
+        draw_chrome_card(p, bx, by, left_w, bh, s);
+
+        static const char* kAspects[2] = {"16:9 Widescreen", "4:3 Original"};
+        static const char* kFps[2]     = {"Smooth 60 FPS", "Original N64 (30)"};
+        static const char* kFilters[2] = {"Bilinear HD", "Nearest"};
+        static const char* kDetails[3] = {"HD Smooth (4x)", "HD Crisp (2x)", "Original (1x)"};
+        static const char* kColors[3]  = {"Arcade Vivid", "Balanced", "Original N64"};
+        static const char* kFog[3]     = {"Arcade Light", "Original N64", "Off"};
+
+        const int ucnt = (cfg.unlock_tracks ? 1 : 0) + (cfg.unlock_upgrades ? 1 : 0) + (cfg.unlock_secret_cars ? 1 : 0);
+        const char* unlock_summary = (ucnt == 0) ? "Off  [Open >]"
+                                   : (ucnt == 3) ? "All On  [Open >]"
+                                                 : "Custom  [Open >]";
 
         const char* labels[kItemCount] = {
-            "DISPLAY MODE",
-            "ASPECT RATIO",
-            "RESOLUTION",
-            "ANTI-ALIASING",
-            "FRAME RATE",
-            "TEX FILTERING",
-            "TEX DETAIL",
-            "ARCADE COLOR",
-            "DISTANCE FOG",
-            "UNLOCKABLES",
-            "HD TEX PACKS",
-            "DUMP TEXTURES",
-            "SHOW FPS",
-            "PRESET",
-            "RESUME GAME",
+            "Display Mode",
+            "Aspect Ratio",
+            "Internal Resolution",
+            "Anti-Aliasing",
+            "Frame Rate",
+            "Texture Filtering",
+            "Texture Detail",
+            "Arcade Color",
+            "Distance Fog",
+            "HD Texture Packs",
+            "Dump Textures",
+            "Show FPS Counter",
+            "Unlockables",
+            "Music Player (Jukebox)",
+            "About the Game",
+            "Graphics Preset",
+            "Resume Game",
         };
         const char* vals[kItemCount] = {
-            s.fullscreen ? "FULLSCREEN" : "WINDOWED",
-            kAspects[std::clamp(s.aspect_mode, 0, 1)],
-            res_scale_label(s.res_scale),
-            s.msaa_4x ? "4X MSAA (SMOOTH)" : "OFF",
-            kFps[std::clamp(s.fps_mode, 0, 1)],
-            kFilters[std::clamp(s.tex_filter, 0, 1)],
-            kDetails[std::clamp(s.tex_detail, 0, 2)],
-            kColors[std::clamp(s.color_mode, 0, 2)],
-            kFog[std::clamp(s.fog_mode, 0, 2)],
+            cfg.fullscreen ? "Fullscreen" : "Windowed",
+            kAspects[std::clamp(cfg.aspect_mode, 0, 1)],
+            res_scale_label(cfg.res_scale),
+            cfg.msaa_4x ? "4x MSAA (Smooth)" : "Off",
+            kFps[std::clamp(cfg.fps_mode, 0, 1)],
+            kFilters[std::clamp(cfg.tex_filter, 0, 1)],
+            kDetails[std::clamp(cfg.tex_detail, 0, 2)],
+            kColors[std::clamp(cfg.color_mode, 0, 2)],
+            kFog[std::clamp(cfg.fog_mode, 0, 2)],
+            cfg.hd_textures ? "On (textures/)" : "Off",
+            cfg.dump_textures ? "On (dump/)" : "Off",
+            cfg.show_fps ? "On" : "Off",
             unlock_summary,
-            s.hd_textures ? "ON (TEXTURES/)" : "OFF",
-            s.dump_textures ? "ON (DUMP/)" : "OFF",
-            s.show_fps ? "ON" : "OFF",
-            "< CLASSIC | ARCADE >",
-            "PRESS ESC / ENTER",
+            "13 N64 Tracks  [Open >]",
+            "History, OST & Controls  [Open >]",
+            "< Classic  |  Arcade >",
+            "Press Enter / Esc",
         };
 
-        const int list_y = py + row_h + 9 * scale;
+        const float pad = 10.0f * s;
+        const float row_h = (bh - 2.0f * pad) / static_cast<float>(kItemCount);
+        const float fsz = 14.5f * s;
+
         for (int i = 0; i < kItemCount; ++i) {
-            const int ry = list_y + i * row_h;
-            const bool sel = (i == selected);
+            float ry = by + pad + i * row_h;
+            bool sel = (i == selected);
+            bool is_section = (i == 12 || i == 13 || i == 14);
             if (sel) {
-                fill_rect(px + 6 * scale, ry - 2 * scale, panel_w - 12 * scale, row_h - scale, 255, 195, 30, 235);
+                draw_selection_pill(p, bx + 8.0f * s, ry + 1.0f * s, left_w - 16.0f * s, row_h - 2.0f * s, s);
+            } else if (i % 2 == 1) {
+                p.fill_rect(bx + 10.0f * s, ry + 1.0f * s, left_w - 20.0f * s, row_h - 2.0f * s, {255, 220, 200, 9});
             }
-            const SDL_Color lcol = sel ? SDL_Color{12, 16, 36, 255} : SDL_Color{220, 232, 255, 255};
-            const SDL_Color vcol = sel ? SDL_Color{12, 16, 36, 255} : SDL_Color{255, 220, 95, 255};
-            draw_text_cb(fill_rect, px + 12 * scale, ry, scale, labels[i], lcol);
-            draw_text_cb(fill_rect, px + 152 * scale, ry, scale, vals[i], vcol);
+            Color4 lcol = sel ? Color4{22, 12, 18, 255}
+                        : is_section ? Color4{92, 234, 255, 255}
+                        : Color4{246, 238, 234, 255};
+            Color4 vcol = sel ? Color4{22, 12, 18, 255}
+                        : (i == 16) ? Color4{128, 248, 172, 255}
+                        : is_section ? Color4{255, 226, 108, 255}
+                        : Color4{255, 212, 92, 255};
+            float ty = ry + (row_h - fsz) * 0.5f - 1.0f * s;
+            p.text(bx + 20.0f * s, ty, fsz, labels[i], lcol, !sel);
+            float vw = p.measure_text(fsz, vals[i]);
+            p.text(bx + left_w - 22.0f * s - vw, ty, fsz, vals[i], vcol, !sel);
         }
 
-        const int foot_y = py + panel_h - row_h - 4 * scale;
-        draw_text_cb(fill_rect, px + 10 * scale, foot_y, scale,
-                     "ARROWS:CHANGE  ESC/F1:RESUME  ALT+ENT:FULL  Q:QUIT",
-                     SDL_Color{160, 190, 240, 255});
+        // Right-hand Dashboard Card: Live Preview + Description + Quick Status
+        draw_chrome_card(p, right_x, by, right_w, bh, s);
+        const float img_w = right_w - 24.0f * s;
+        const float img_h = img_w * (9.0f / 16.0f);
+        draw_framed_image(p, 4, right_x + 12.0f * s, by + 12.0f * s, img_w, img_h, s,
+                          "Live Game View (Paused)");
+
+        static const char* kDescs[kItemCount][2] = {
+            {"Switch between borderless Fullscreen", "and resizable Windowed mode (F11)."},
+            {"True 16:9 widescreen projection or", "original 4:3 N64 CRT framing."},
+            {"Internal GPU rendering resolution up", "to native 4K UHD (3840x2160)."},
+            {"Hardware 4x Multisample Anti-Aliasing", "for smooth, jagged-free 3D edges."},
+            {"60 FPS smooth GPU motion interpolation", "with authentic 30Hz physics & audio."},
+            {"Bilinear HD filtering or crisp pixel", "nearest-neighbor texture sampling."},
+            {"4x directional super-resolution shader", "with 5-bit de-banding & photo clarity."},
+            {"Vibrant Midway arcade color grading", "or classic N64 color response."},
+            {"Lighter arcade horizon atmosphere or", "original N64 draw-distance fog."},
+            {"Auto-load custom BMP HD texture packs", "from the local textures/ folder."},
+            {"Export decoded N64 textures to dump/", "for creating custom HD texture packs."},
+            {"Display live frame-rate counter badge", "in the top-right corner during play."},
+            {"Save-safe toggles for all 14 tracks,", "LV 1-4 upgrades & ATV/Bus/Police."},
+            {"Listen to all 13 authentic N64 music", "tracks live via the SSEQ sound engine."},
+            {"Game history, OST guide, Arcade vs.", "N64 differences & full controls."},
+            {"Instant switch between Classic N64", "and full 4K 60 FPS Arcade HD presets."},
+            {"Return immediately to the race right", "where you left off (Esc / F1)."},
+        };
+
+        const float dy = by + img_h + 26.0f * s;
+        p.text(right_x + 14.0f * s, dy, 13.5f * s, "OPTION DETAILS", {96, 232, 255, 255}, true);
+        p.fill_rect(right_x + 14.0f * s, dy + 19.0f * s, right_w - 28.0f * s, std::max(1.0f, s), {210, 120, 110, 135});
+        p.text(right_x + 14.0f * s, dy + 26.0f * s, 14.0f * s, labels[selected], {255, 224, 102, 255}, true);
+        p.text(right_x + 14.0f * s, dy + 48.0f * s, 13.0f * s, kDescs[selected][0], {242, 232, 228, 255}, true);
+        p.text(right_x + 14.0f * s, dy + 67.0f * s, 13.0f * s, kDescs[selected][1], {242, 232, 228, 255}, true);
+
+        const float sy = by + bh - 122.0f * s;
+        draw_bevel_box(p, right_x + 12.0f * s, sy, right_w - 24.0f * s, 110.0f * s, std::max(1.0f, s),
+                       {32, 16, 36, 235}, {14, 9, 24, 246},
+                       {214, 136, 122, 150}, {10, 4, 14, 245});
+        p.text(right_x + 22.0f * s, sy + 10.0f * s, 12.5f * s, "SYSTEM STATUS & SHORTCUTS", {96, 234, 255, 255}, true);
+        char st1[96];
+        std::snprintf(st1, sizeof(st1), "Render: %s  |  %s",
+                      res_scale_label(cfg.res_scale), cfg.msaa_4x ? "4x MSAA" : "No AA");
+        p.text(right_x + 22.0f * s, sy + 32.0f * s, 12.5f * s, st1, {248, 240, 235, 255}, true);
+        p.text(right_x + 22.0f * s, sy + 52.0f * s, 12.5f * s, "Roster: 14 USA Tracks  |  7 Cars", {148, 248, 186, 255}, true);
+        p.text(right_x + 22.0f * s, sy + 72.0f * s, 12.5f * s, "F11: Fullscreen   |   F12: Screenshot", {232, 214, 210, 255}, true);
+        p.text(right_x + 22.0f * s, sy + 90.0f * s, 12.0f * s, "Tab / LB-RB: Jump Between Sections", {255, 216, 98, 255}, true);
+    }
+
+    // ------------------------------------------------------------------------
+    // PAGE 1: UNLOCKABLES (14 TRACKS + LV 1-4 UPGRADES + ATV/BUS/POLICE)
+    // ------------------------------------------------------------------------
+    void render_unlockables_page(const UiPainter& p, float bx, float by, float bw, float bh,
+                                 float s, const Settings& cfg) const {
+        const float left_w = bw * 0.58f;
+        const float right_x = bx + left_w + 16.0f * s;
+        const float right_w = bw - left_w - 16.0f * s;
+
+        draw_chrome_card(p, bx, by, left_w, bh, s);
+        p.text(bx + 18.0f * s, by + 14.0f * s, 16.5f * s, "INSTANT SAVE-SAFE UNLOCKABLES",
+               {255, 224, 102, 255}, true);
+        p.text(bx + 18.0f * s, by + 37.0f * s, 12.5f * s,
+               "Temporarily unlocks features in RAM without modifying your career save.",
+               {234, 206, 198, 255}, true);
+
+        struct UItem {
+            const char* title;
+            const char* subtitle;
+            const char* state_str;
+            bool enabled;
+        };
+        UItem items[kUnlockItemCount] = {
+            {"All 14 USA Tracks + Secret Courses",
+             "Unlocks Golden Gate Park, SF, Indiana & Wash. D.C.",
+             cfg.unlock_tracks ? "ENABLED" : "OFF", cfg.unlock_tracks},
+            {"Faster Cars & Custom Paint (LV 1-4)",
+             "All 4 engine speed tiers & paint jobs in Car Select.",
+             cfg.unlock_upgrades ? "ENABLED" : "OFF", cfg.unlock_upgrades},
+            {"Secret Vehicles (ATV / Bus / Police)",
+             "Unlocks ATV Buggy, School Bus & Police Cruiser.",
+             cfg.unlock_secret_cars ? "ENABLED" : "OFF", cfg.unlock_secret_cars},
+            {"Back to Settings",
+             "Return to main graphics & system configuration.",
+             "OPEN >", false},
+        };
+
+        const float card_y0 = by + 66.0f * s;
+        const float card_h = 84.0f * s;
+        const float card_gap = 12.0f * s;
+        for (int i = 0; i < kUnlockItemCount; ++i) {
+            float cy = card_y0 + i * (card_h + card_gap);
+            bool sel = (i == unlock_selected);
+            if (sel) {
+                draw_selection_pill(p, bx + 14.0f * s, cy, left_w - 28.0f * s, card_h, s);
+            } else {
+                draw_bevel_box(p, bx + 14.0f * s, cy, left_w - 28.0f * s, card_h, std::max(1.0f, 1.3f * s),
+                               {38, 22, 54, 232}, {18, 12, 34, 242},
+                               {196, 134, 132, 155}, {10, 6, 18, 242});
+            }
+            Color4 tcol = sel ? Color4{22, 12, 18, 255} : Color4{250, 242, 238, 255};
+            Color4 scol = sel ? Color4{48, 24, 24, 255} : Color4{222, 198, 196, 255};
+            p.text(bx + 28.0f * s, cy + 16.0f * s, 16.0f * s, items[i].title, tcol, !sel);
+            p.text(bx + 28.0f * s, cy + 44.0f * s, 12.5f * s, items[i].subtitle, scol, !sel);
+
+            float pill_w = 104.0f * s;
+            float pill_h = 30.0f * s;
+            float pill_x = bx + left_w - 28.0f * s - pill_w - 10.0f * s;
+            float pill_y = cy + (card_h - pill_h) * 0.5f;
+            Color4 p_top = (i == 3) ? Color4{142, 28, 42, 255}
+                         : items[i].enabled ? Color4{34, 196, 112, 255} : Color4{72, 58, 76, 255};
+            Color4 p_bot = (i == 3) ? Color4{84, 14, 28, 255}
+                         : items[i].enabled ? Color4{16, 128, 68, 255} : Color4{42, 32, 48, 255};
+            draw_bevel_box(p, pill_x, pill_y, pill_w, pill_h, std::max(1.0f, s),
+                           p_top, p_bot, {245, 226, 220, 165}, {12, 8, 18, 225});
+            float fsz = 13.0f * s;
+            float sw = p.measure_text(fsz, items[i].state_str);
+            p.text(pill_x + (pill_w - sw) * 0.5f, pill_y + (pill_h - fsz) * 0.5f - 1.0f * s,
+                   fsz, items[i].state_str, {255, 255, 255, 255}, true);
+        }
+
+        // Right Pane: Golden Gate Showcase Art + Car/Track Select Controls + Save-Safe Badge
+        draw_chrome_card(p, right_x, by, right_w, bh, s);
+        const float img_w = right_w - 24.0f * s;
+        const float img_h = img_w * (9.0f / 16.0f);
+        draw_framed_image(p, 1, right_x + 12.0f * s, by + 12.0f * s, img_w, img_h, s,
+                          "Coast-to-Coast Across 14 USA Courses");
+
+        float gy = by + img_h + 24.0f * s;
+        p.text(right_x + 14.0f * s, gy, 14.0f * s, "HOW TO USE UNLOCKABLES", {96, 234, 255, 255}, true);
+        p.fill_rect(right_x + 14.0f * s, gy + 20.0f * s, right_w - 28.0f * s, std::max(1.0f, s), {210, 120, 110, 135});
+        p.text(right_x + 14.0f * s, gy + 28.0f * s, 13.0f * s, "Track Select (Secret 4 Courses):", {255, 218, 96, 255}, true);
+        p.text(right_x + 22.0f * s, gy + 48.0f * s, 12.5f * s, "Press TAB / Shift / LB / RB to swap page", {240, 228, 224, 255}, true);
+        p.text(right_x + 14.0f * s, gy + 74.0f * s, 13.0f * s, "Car Select (Speed LV 1-4 & Secret Cars):", {255, 218, 96, 255}, true);
+        p.text(right_x + 22.0f * s, gy + 94.0f * s, 12.5f * s, "UP / DOWN: Paint & Speed Upgrades (LV 1-4)", {240, 228, 224, 255}, true);
+        p.text(right_x + 22.0f * s, gy + 114.0f * s, 12.5f * s, "TAB / LB / RB: Switch to ATV / Bus / Police", {240, 228, 224, 255}, true);
+
+        float by2 = by + bh - 68.0f * s;
+        draw_bevel_box(p, right_x + 12.0f * s, by2, right_w - 24.0f * s, 56.0f * s, std::max(1.0f, s),
+                       {18, 76, 50, 232}, {10, 44, 30, 244},
+                       {116, 248, 178, 175}, {6, 24, 16, 240});
+        p.text(right_x + 22.0f * s, by2 + 9.0f * s, 13.0f * s, "100% SAVE-SAFE (EEPROM & PAK)", {145, 255, 190, 255}, true);
+        p.text(right_x + 22.0f * s, by2 + 30.0f * s, 12.0f * s, "Never overwrites your .eep or .mpk career saves!", {224, 248, 236, 255}, true);
+    }
+
+    // ------------------------------------------------------------------------
+    // PAGE 2: AUTHENTIC CRUIS'N USA N64 MUSIC PLAYER (JUKEBOX)
+    // ------------------------------------------------------------------------
+    void render_jukebox_page(const UiPainter& p, float bx, float by, float bw, float bh,
+                             float s, uint32_t ticks_ms) const {
+        const float left_w = bw * 0.56f;
+        const float right_x = bx + left_w + 16.0f * s;
+        const float right_w = bw - left_w - 16.0f * s;
+
+        const bool is_playing = g_jukebox.playing.load(std::memory_order_relaxed);
+        const int playing_idx = g_jukebox.playing_idx.load(std::memory_order_relaxed);
+
+        // Left: 13-Track Interactive Playlist
+        draw_chrome_card(p, bx, by, left_w, bh, s);
+        p.text(bx + 16.0f * s, by + 11.0f * s, 15.0f * s, "OFFICIAL N64 SOUNDTRACK  (13 TRACKS)",
+               {255, 224, 102, 255}, true);
+        p.fill_rect(bx + 14.0f * s, by + 33.0f * s, left_w - 28.0f * s, std::max(1.0f, s), {214, 128, 118, 145});
+
+        const float list_y0 = by + 39.0f * s;
+        const float row_h = (bh - 48.0f * s) / static_cast<float>(kJukeboxTrackCount);
+        const float fsz = 14.0f * s;
+
+        for (int i = 0; i < kJukeboxTrackCount; ++i) {
+            float ry = list_y0 + i * row_h;
+            bool sel = (i == jukebox_selected);
+            bool cur_play = (is_playing && playing_idx == i);
+            if (sel) {
+                draw_selection_pill(p, bx + 10.0f * s, ry + 1.0f * s, left_w - 20.0f * s, row_h - 2.0f * s, s);
+            } else if (cur_play) {
+                draw_bevel_box(p, bx + 10.0f * s, ry + 1.0f * s, left_w - 20.0f * s, row_h - 2.0f * s,
+                               std::max(1.0f, s), {118, 28, 48, 225}, {68, 16, 36, 236},
+                               {255, 186, 112, 195}, {28, 8, 18, 225});
+            } else if (i % 2 == 1) {
+                p.fill_rect(bx + 12.0f * s, ry + 1.0f * s, left_w - 24.0f * s, row_h - 2.0f * s, {255, 220, 200, 9});
+            }
+
+            char num[16];
+            std::snprintf(num, sizeof(num), cur_play ? "> %02d" : "  %02d", i + 1);
+            Color4 ncol = sel ? Color4{22, 12, 18, 255}
+                        : cur_play ? Color4{110, 255, 200, 255} : Color4{236, 168, 148, 255};
+            Color4 tcol = sel ? Color4{22, 12, 18, 255}
+                        : cur_play ? Color4{255, 255, 255, 255} : Color4{248, 238, 234, 255};
+            Color4 scol = sel ? Color4{48, 24, 24, 255}
+                        : cur_play ? Color4{165, 242, 255, 255} : Color4{212, 186, 186, 255};
+            float ty = ry + (row_h - fsz) * 0.5f - 1.0f * s;
+            p.text(bx + 18.0f * s, ty, fsz, num, ncol, !sel);
+            p.text(bx + 66.0f * s, ty, fsz, kJukeboxTracks[i].title, tcol, !sel);
+            float sw = p.measure_text(12.0f * s, kJukeboxTracks[i].where);
+            p.text(bx + left_w - 20.0f * s - sw, ty + 1.0f * s, 12.0f * s, kJukeboxTracks[i].where, scol, !sel);
+        }
+
+        // Right: 3D Metallic Chrome Car-Stereo Jukebox Deck
+        draw_chrome_card(p, right_x, by, right_w, bh, s);
+        const float img_w = right_w - 24.0f * s;
+        const float img_h = img_w * (9.0f / 16.0f);
+        draw_framed_image(p, 2, right_x + 12.0f * s, by + 12.0f * s, img_w, img_h, s,
+                          "Live Authentic N64 SSEQ Car Radio Synth");
+
+        const float lcd_x = right_x + 12.0f * s;
+        const float lcd_y = by + img_h + 22.0f * s;
+        const float lcd_w = right_w - 24.0f * s;
+        const float lcd_h = 114.0f * s;
+        draw_bevel_box(p, lcd_x, lcd_y, lcd_w, lcd_h, std::max(1.5f, 1.8f * s),
+                       {12, 8, 22, 252}, {22, 12, 32, 252},
+                       {48, 26, 46, 255}, {232, 168, 146, 180});
+
+        const int show_idx = (is_playing && playing_idx >= 0 && playing_idx < kJukeboxTrackCount)
+                             ? playing_idx : jukebox_selected;
+        const auto& tr = kJukeboxTracks[show_idx];
+
+        p.text(lcd_x + 12.0f * s, lcd_y + 10.0f * s, 12.0f * s,
+               is_playing ? "NOW PLAYING  [LIVE N64 SSEQ - 22 kHz STEREO]"
+                          : "SELECTED TRACK  [PRESS ENTER / SPACE TO PLAY]",
+               is_playing ? Color4{96, 255, 178, 255} : Color4{255, 206, 92, 255}, true);
+
+        char hdr[96];
+        std::snprintf(hdr, sizeof(hdr), "%02d. %s", show_idx + 1, tr.title);
+        p.text(lcd_x + 12.0f * s, lcd_y + 32.0f * s, 21.0f * s, hdr, {255, 232, 118, 255}, true);
+
+        char meta1[128];
+        std::snprintf(meta1, sizeof(meta1), "Heard In: %s  (%s)", tr.where, tr.tag);
+        p.text(lcd_x + 12.0f * s, lcd_y + 64.0f * s, 12.5f * s, meta1, {120, 234, 255, 255}, true);
+        char meta2[128];
+        std::snprintf(meta2, sizeof(meta2), "Style: %s", tr.style);
+        p.text(lcd_x + 12.0f * s, lcd_y + 85.0f * s, 12.5f * s, meta2, {236, 218, 214, 255}, true);
+
+        // Animated 24-Band Sunset-Chrome LED Spectrum Equalizer
+        const float eq_x = lcd_x;
+        const float eq_y = lcd_y + lcd_h + 12.0f * s;
+        const float eq_w = lcd_w;
+        const float eq_h = 74.0f * s;
+        draw_bevel_box(p, eq_x, eq_y, eq_w, eq_h, std::max(1.0f, 1.4f * s),
+                       {12, 7, 20, 250}, {22, 11, 28, 252},
+                       {68, 34, 52, 225}, {214, 152, 138, 165});
+
+        constexpr int kBars = 24;
+        const float pad_eq = 10.0f * s;
+        const float gap_eq = 3.0f * s;
+        const float bar_w = (eq_w - 2.0f * pad_eq - (kBars - 1) * gap_eq) / static_cast<float>(kBars);
+        const float max_bh = eq_h - 18.0f * s;
+        const float tsec = static_cast<float>(ticks_ms) * 0.001f;
+        for (int b = 0; b < kBars; ++b) {
+            float bx_bar = eq_x + pad_eq + b * (bar_w + gap_eq);
+            float level = 0.08f;
+            if (is_playing) {
+                float f1 = std::sin(tsec * (4.4f + b * 0.37f) + show_idx * 1.1f);
+                float f2 = std::cos(tsec * (7.8f + b * 0.21f) - b * 0.45f);
+                float env = 0.85f - 0.35f * std::fabs((b - 11.5f) / 11.5f);
+                level = std::clamp((0.46f + 0.32f * f1 + 0.22f * f2) * env, 0.14f, 0.98f);
+            }
+            float bh_bar = max_bh * level;
+            float by_bar = eq_y + eq_h - 9.0f * s - bh_bar;
+            Color4 top_c = (level > 0.76f) ? Color4{255, 62, 76, 255}
+                         : (level > 0.48f) ? Color4{255, 206, 58, 255}
+                         : Color4{56, 232, 255, 255};
+            Color4 bot_c = {226, 68, 42, 255};
+            p.grad_rect(bx_bar, by_bar, bar_w, bh_bar, top_c, top_c, bot_c, bot_c);
+            p.fill_rect(bx_bar, by_bar, bar_w, std::max(1.5f, 2.2f * s), {255, 250, 232, 235});
+        }
+
+        const float cy = eq_y + eq_h + 11.0f * s;
+        const char* jb_ctrl = "ENTER: Play   |   S / X: Stop   |   LEFT / RIGHT: Prev / Next";
+        float jcw = p.measure_text(11.5f * s, jb_ctrl);
+        p.text(eq_x + (eq_w - jcw) * 0.5f, cy, 11.5f * s, jb_ctrl,
+               {240, 220, 214, 255}, true);
+    }
+
+    // ------------------------------------------------------------------------
+    // PAGE 3: ABOUT THE GAME (4 ILLUSTRATED TABS)
+    // ------------------------------------------------------------------------
+    void render_about_page(const UiPainter& p, float bx, float by, float bw, float bh, float s) const {
+        static const char* kAboutTabs[kAboutTabCount] = {
+            "1. OVERVIEW & USA TOUR",
+            "2. SOUNDTRACK & RADIO",
+            "3. ARCADE vs. N64",
+            "4. HOW TO PLAY & CONTROLS",
+        };
+
+        const float sub_h = 34.0f * s;
+        const float gap = 10.0f * s;
+        const float sub_w = (bw - (kAboutTabCount - 1) * gap) / static_cast<float>(kAboutTabCount);
+        for (int t = 0; t < kAboutTabCount; ++t) {
+            float tx = bx + t * (sub_w + gap);
+            bool active = (t == about_tab);
+            if (active) {
+                draw_selection_pill(p, tx, by, sub_w, sub_h, s);
+            } else {
+                draw_bevel_box(p, tx, by, sub_w, sub_h, std::max(1.0f, 1.3f * s),
+                               {56, 20, 44, 232}, {28, 12, 32, 242},
+                               {214, 146, 138, 165}, {14, 6, 18, 235});
+            }
+            float fsz = 12.5f * s;
+            float tw = p.measure_text(fsz, kAboutTabs[t]);
+            Color4 tc = active ? Color4{22, 12, 18, 255} : Color4{248, 230, 222, 255};
+            p.text(tx + (sub_w - tw) * 0.5f, by + (sub_h - fsz) * 0.5f - 1.0f * s,
+                   fsz, kAboutTabs[t], tc, !active);
+        }
+
+        const float cy = by + sub_h + 12.0f * s;
+        const float ch = bh - sub_h - 12.0f * s;
+
+        if (about_tab == 0) {
+            // TAB 0: OVERVIEW & COAST-TO-COAST TOUR
+            const float left_w = bw * 0.565f;
+            const float right_x = bx + left_w + 16.0f * s;
+            const float right_w = bw - left_w - 16.0f * s;
+            draw_chrome_card(p, bx, cy, left_w, ch, s);
+
+            float ty = cy + 16.0f * s;
+            float lx = bx + 18.0f * s;
+            p.text(lx, ty, 19.0f * s, "CRUIS'N USA (1994 ARCADE / 1996 N64)", {255, 224, 102, 255}, true);
+            ty += 29.0f * s;
+            p.fill_rect(lx, ty, left_w - 36.0f * s, std::max(1.0f, s), {214, 128, 118, 145});
+            ty += 12.0f * s;
+
+            static const char* kLines[] = {
+                "Created by Eugene Jarvis and Midway Games (1994 arcade) and ported to",
+                "Nintendo 64 by Williams Entertainment (1996), Cruis'n USA launched the",
+                "beloved arcade road-trip trilogy across America's greatest highways.",
+                "",
+                "COAST-TO-COAST 14-STAGE ROAD TRIP:",
+                "Blast from San Francisco's Golden Gate Bridge and US 101 through Redwood",
+                "Forest, Beverly Hills, LA Freeway, Death Valley, Arizona, Grand Canyon,",
+                "Iowa, Chicago, Indiana, Appalachia, and straight into Washington D.C.!",
+                "",
+                "7 PLAYABLE VEHICLES + ENGINE UPGRADES:",
+                "Drive 4 iconic American machines (63 Muscle Car, La Bomba, Devastator VI,",
+                "Italia P69) plus 3 secret rides (ATV Buggy, School Bus, Police Car) -",
+                "each with 4 unlockable speed & custom paint upgrade tiers (LV 1-4).",
+                "",
+                "THIS STATIC RECOMPILATION (v1.1.0):",
+                "A native C++ / OpenGL 3.3 Core recompilation delivering 16:9 widescreen,",
+                "4K UHD, 4x MSAA, 60 FPS smooth motion, live SSEQ audio & full saves!",
+            };
+            for (const char* line : kLines) {
+                if (!line[0]) { ty += 8.0f * s; continue; }
+                bool hdr = (std::strncmp(line, "COAST", 5) == 0 ||
+                            std::strncmp(line, "7 PLAYABLE", 10) == 0 ||
+                            std::strncmp(line, "THIS STATIC", 11) == 0);
+                p.text(lx, ty, hdr ? 14.0f * s : 13.0f * s, line,
+                       hdr ? Color4{96, 234, 255, 255} : Color4{244, 234, 230, 255}, true);
+                ty += (hdr ? 21.0f : 19.5f) * s;
+            }
+
+            draw_chrome_card(p, right_x, cy, right_w, ch, s);
+            const float iw = right_w - 24.0f * s;
+            const float ih_img = std::min(iw * (9.0f / 16.0f), (ch - 36.0f * s) * 0.5f);
+            const float adj_w = ih_img * (16.0f / 9.0f);
+            const float img_x = right_x + (right_w - adj_w) * 0.5f;
+            draw_framed_image(p, 1, img_x, cy + 12.0f * s, adj_w, ih_img, s,
+                              "Golden Gate Sunset Tribute Art");
+            draw_framed_image(p, 3, img_x, cy + ch - 12.0f * s - ih_img, adj_w, ih_img, s,
+                              p.has_live_race ? "Live Gameplay Screenshot (Auto-Captured)"
+                                              : "Live Game Frame (Play a Race to Capture!)");
+        } else if (about_tab == 1) {
+            // TAB 1: SOUNDTRACK & CAR RADIO
+            const float left_w = bw * 0.52f;
+            const float right_x = bx + left_w + 16.0f * s;
+            const float right_w = bw - left_w - 16.0f * s;
+            draw_chrome_card(p, bx, cy, left_w, ch, s);
+
+            float ty = cy + 16.0f * s;
+            float lx = bx + 18.0f * s;
+            p.text(lx, ty, 19.0f * s, "THE CRUIS'N USA SOUNDTRACK", {255, 224, 102, 255}, true);
+            ty += 29.0f * s;
+            p.fill_rect(lx, ty, left_w - 36.0f * s, std::max(1.0f, s), {214, 128, 118, 145});
+            ty += 12.0f * s;
+
+            static const char* kOstLines[] = {
+                "COMPOSER & ARCADE RADIO SPIRIT:",
+                "Composed by Vince Pontarelli for Midway's 1994 arcade",
+                "cabinet, Cruis'n USA's unforgettable soundtrack blends",
+                "California surf guitar, blues-rock shuffles, 90s house,",
+                "and country boogie - switchable live on the car radio!",
+                "",
+                "NINTENDO 64 SSEQ AUDIO ENGINE:",
+                "For the 1996 N64 release, Williams rebuilt all 13 themes",
+                "as compact SSEQ sequence + ADPCM instrument banks mixed",
+                "in real time by the N64 RSP audio engine at 22 kHz stereo.",
+                "",
+                "LISTEN LIVE IN THE MUSIC PLAYER:",
+                "Jump to the Music Player tab to audition every authentic",
+                "N64 radio channel and theme directly from your ROM's",
+                "sound engine, complete with a live 24-band equalizer!",
+            };
+            for (const char* line : kOstLines) {
+                if (!line[0]) { ty += 9.0f * s; continue; }
+                bool hdr = (std::strncmp(line, "COMPOSER", 8) == 0 ||
+                            std::strncmp(line, "NINTENDO", 8) == 0 ||
+                            std::strncmp(line, "LISTEN", 6) == 0);
+                p.text(lx, ty, hdr ? 14.0f * s : 13.0f * s, line,
+                       hdr ? Color4{96, 234, 255, 255} : Color4{244, 234, 230, 255}, true);
+                ty += (hdr ? 21.5f : 19.5f) * s;
+            }
+
+            draw_chrome_card(p, right_x, cy, right_w, ch, s);
+            const float iw = right_w - 24.0f * s;
+            const float ih_img = std::min(iw * (9.0f / 16.0f), 178.0f * s);
+            const float adj_w = ih_img * (16.0f / 9.0f);
+            draw_framed_image(p, 2, right_x + (right_w - adj_w) * 0.5f, cy + 12.0f * s, adj_w, ih_img, s,
+                              "Vince Pontarelli / Williams N64 13-Track OST");
+
+            float ty2 = cy + ih_img + 22.0f * s;
+            p.text(right_x + 16.0f * s, ty2, 13.5f * s, "COMPLETE 13-TRACK DIRECTORY", {255, 220, 96, 255}, true);
+            ty2 += 22.0f * s;
+            const float col2_x = right_x + right_w * 0.51f;
+            for (int i = 0; i < 7; ++i) {
+                char lbuf[64], rbuf[64];
+                std::snprintf(lbuf, sizeof(lbuf), "%02d. %s", i + 1, kJukeboxTracks[i].title);
+                p.text(right_x + 16.0f * s, ty2 + i * 21.5f * s, 12.0f * s, lbuf, {244, 234, 230, 255}, true);
+                if (i + 7 < kJukeboxTrackCount) {
+                    std::snprintf(rbuf, sizeof(rbuf), "%02d. %s", i + 8, kJukeboxTracks[i + 7].title);
+                    p.text(col2_x, ty2 + i * 21.5f * s, 12.0f * s, rbuf, {244, 234, 230, 255}, true);
+                }
+            }
+        } else if (about_tab == 2) {
+            // TAB 2: ARCADE vs N64 vs RECOMP DIFFERENCES
+            draw_chrome_card(p, bx, cy, bw, ch, s);
+            p.text(bx + 18.0f * s, cy + 14.0f * s, 18.5f * s, "ARCADE (1994) vs. NINTENDO 64 (1996) vs. RECOMP v1.1.0",
+                   {255, 224, 102, 255}, true);
+
+            const float tx0 = bx + 16.0f * s;
+            const float tw = bw - 32.0f * s;
+            const float ty0 = cy + 46.0f * s;
+            const float row_h = 34.0f * s;
+            const float c0 = tx0 + 10.0f * s;
+            const float c1 = tx0 + tw * 0.19f;
+            const float c2 = tx0 + tw * 0.46f;
+            const float c3 = tx0 + tw * 0.74f;
+
+            p.grad_rect(tx0, ty0, tw, row_h,
+                        {146, 26, 42, 250}, {102, 18, 44, 250},
+                        {58, 12, 32, 250}, {84, 16, 34, 250});
+            p.text(c0, ty0 + 9.0f * s, 13.0f * s, "FEATURE", {255, 226, 106, 255}, true);
+            p.text(c1, ty0 + 9.0f * s, 13.0f * s, "1994 ARCADE (MIDWAY)", {255, 212, 198, 255}, true);
+            p.text(c2, ty0 + 9.0f * s, 13.0f * s, "1996 N64 (WILLIAMS)", {255, 212, 198, 255}, true);
+            p.text(c3, ty0 + 9.0f * s, 13.0f * s, "RECOMP v1.1.0 (PC)", {120, 255, 190, 255}, true);
+
+            struct DiffRow { const char* f; const char* arc; const char* n64; const char* rec; };
+            static constexpr DiffRow kRows[7] = {
+                {"Courses",     "14 Coast-to-Coast Stages",   "14 Stages (10 + 4 Secret)",   "All 14 in 16:9 Widescreen"},
+                {"Vehicles",    "4 Cars + 3 Hidden Rides",    "4 Cars + ATV, Bus & Police",  "All 7 + Instant Unlock"},
+                {"Upgrades",    "Single Tier / Fixed Paint",  "4 Speed & Paint Tiers LV 1-4","Full LV 1-4 Paint & Speed"},
+                {"Modes",       "Single Race & Cruise USA",   "+ Career Saves & 2P Split",   "EEPROM & Controller Pak"},
+                {"Resolution",  "512x400 CRT Arcade",         "320x240 Composite / S-Video", "Up to 4K UHD + 4x MSAA"},
+                {"Frame Rate",  "57 Hz Midway V-Unit",        "~20-30 FPS Variable",         "Locked 60 FPS Smooth GPU"},
+                {"Soundtrack",  "Midway DCS Streamed Audio",  "22 kHz WMS SSEQ Synth",       "Authentic SSEQ + Jukebox"},
+            };
+
+            for (int i = 0; i < 7; ++i) {
+                float ry = ty0 + (i + 1) * row_h;
+                p.fill_rect(tx0, ry, tw, row_h, (i % 2 == 0) ? Color4{22, 16, 40, 220} : Color4{32, 20, 50, 220});
+                p.fill_rect(tx0, ry + row_h - 1.0f, tw, 1.0f, {165, 95, 105, 95});
+                p.text(c0, ry + 9.0f * s, 13.0f * s, kRows[i].f,   {255, 220, 102, 255}, true);
+                p.text(c1, ry + 9.0f * s, 12.5f * s, kRows[i].arc, {236, 222, 218, 255}, true);
+                p.text(c2, ry + 9.0f * s, 12.5f * s, kRows[i].n64, {244, 234, 230, 255}, true);
+                p.text(c3, ry + 9.0f * s, 12.5f * s, kRows[i].rec, {146, 252, 194, 255}, true);
+            }
+
+            const float bot_y = ty0 + 8 * row_h + 12.0f * s;
+            const float bot_h = cy + ch - bot_y - 12.0f * s;
+            const float thumb_w = bot_h * (16.0f / 9.0f);
+            draw_framed_image(p, 1, tx0, bot_y, thumb_w, bot_h, s, nullptr);
+            draw_framed_image(p, 2, tx0 + tw - thumb_w, bot_y, thumb_w, bot_h, s, nullptr);
+            const float mid_x = tx0 + thumb_w + 20.0f * s;
+            p.text(mid_x, bot_y + 6.0f * s, 14.5f * s, "CLASSIC 1994 ARCADE FEEL, 4K MODERN SHINE", {96, 234, 255, 255}, true);
+            p.text(mid_x, bot_y + 29.0f * s, 12.5f * s,
+                   "N64's career progression, LV 1-4 paint/speed upgrades, and",
+                   {244, 234, 230, 255}, true);
+            p.text(mid_x, bot_y + 49.0f * s, 12.5f * s,
+                   "secret ATV/School Bus/Police rides now fly at silky 60 FPS",
+                   {244, 234, 230, 255}, true);
+            p.text(mid_x, bot_y + 69.0f * s, 12.5f * s,
+                   "in vivid 16:9 widescreen with crisp 4K UHD & 4x MSAA!",
+                   {150, 248, 192, 255}, true);
+        } else {
+            // TAB 3: HOW TO PLAY & CONTROLS
+            const float left_w = bw * 0.49f;
+            const float right_x = bx + left_w + 16.0f * s;
+            const float right_w = bw - left_w - 16.0f * s;
+
+            draw_chrome_card(p, bx, cy, left_w, ch, s);
+            float lx = bx + 18.0f * s;
+            float ty = cy + 15.0f * s;
+            p.text(lx, ty, 17.5f * s, "DRIVING INSTRUCTIONS & PRO TIPS", {255, 224, 102, 255}, true);
+            ty += 27.0f * s;
+            p.fill_rect(lx, ty, left_w - 36.0f * s, std::max(1.0f, s), {214, 128, 118, 145});
+            ty += 10.0f * s;
+
+            static const char* kTips[] = {
+                "WHEELIE TURBO BOOST:",
+                "Double-tap Gas (Up / Space / RT / A) to pop a wheelie!",
+                "Gives instant turbo launch and vaults over traffic ahead.",
+                "",
+                "IN-RACE CAR RADIO:",
+                "Tap M or Tab (Gamepad X) during any race to cycle live",
+                "through all 7 classic Cruis'n USA radio stations on the fly!",
+                "",
+                "CRUISE THE USA CAREER & UPGRADES:",
+                "Beat the 14-stage Cruise the USA tour to earn faster engine",
+                "upgrades (LV 1-4), custom paint jobs, and secret tracks -",
+                "or enable instant save-safe unlocks in the Unlockables tab!",
+                "",
+                "SECRET VEHICLES & TRACKS:",
+                "When unlocked, press TAB / Shift / LB / RB on Car Select",
+                "to switch to ATV Buggy, School Bus, or Police Car (and on",
+                "Track Select for Golden Gate, SF, Indiana & Wash. D.C.).",
+            };
+            for (const char* line : kTips) {
+                if (!line[0]) { ty += 7.0f * s; continue; }
+                bool hdr = (line[std::strlen(line) - 1] == ':');
+                p.text(lx, ty, hdr ? 13.5f * s : 12.5f * s, line,
+                       hdr ? Color4{96, 234, 255, 255} : Color4{244, 234, 230, 255}, true);
+                ty += (hdr ? 20.5f : 18.5f) * s;
+            }
+
+            draw_chrome_card(p, right_x, cy, right_w, ch, s);
+            float rx = right_x + 16.0f * s;
+            float rty = cy + 15.0f * s;
+            p.text(rx, rty, 17.5f * s, "KEYBOARD & GAMEPAD CONTROLS", {255, 224, 102, 255}, true);
+            rty += 30.0f * s;
+
+            struct CtrlRow { const char* act; const char* kb; const char* pad; };
+            static constexpr CtrlRow kCtrls[9] = {
+                {"Steer",              "Arrows / WASD",   "Left Stick / D-Pad"},
+                {"Gas / Wheelie (2x)", "Up / Space / X",  "RT / A"},
+                {"Brake / Reverse",    "Down / S / Z",    "LT / B"},
+                {"Camera / Radio",     "C-V / M-Tab",     "Y / X"},
+                {"Manual Gears",       "Q / E",           "LB / RB (race)"},
+                {"Start / Pause",      "Enter",           "Start"},
+                {"Secret Cars/Tracks", "Tab / Shift",     "LB / RB (menus)"},
+                {"Recomp Menu",        "F1 / Esc",        "Back + Start"},
+                {"Fullscreen / Shot",  "F11 / F12",       "Alt+Enter"},
+            };
+
+            const float cw = right_w - 32.0f * s;
+            const float rh = 25.0f * s;
+            p.grad_rect(rx, rty, cw, rh, {146, 26, 42, 248}, {96, 18, 42, 248}, {56, 12, 30, 248}, {82, 16, 32, 248});
+            p.text(rx + 8.0f * s,   rty + 5.0f * s, 12.0f * s, "ACTION",   {255, 226, 106, 255}, true);
+            p.text(rx + cw * 0.42f, rty + 5.0f * s, 12.0f * s, "KEYBOARD", {124, 234, 255, 255}, true);
+            p.text(rx + cw * 0.72f, rty + 5.0f * s, 12.0f * s, "GAMEPAD",  {124, 234, 255, 255}, true);
+
+            for (int i = 0; i < 9; ++i) {
+                float y = rty + (i + 1) * rh;
+                p.fill_rect(rx, y, cw, rh, (i % 2 == 0) ? Color4{20, 14, 38, 220} : Color4{30, 18, 48, 220});
+                p.text(rx + 8.0f * s,   y + 5.0f * s, 12.0f * s, kCtrls[i].act, {246, 238, 234, 255}, true);
+                p.text(rx + cw * 0.42f, y + 5.0f * s, 12.0f * s, kCtrls[i].kb,  {255, 220, 104, 255}, true);
+                p.text(rx + cw * 0.72f, y + 5.0f * s, 12.0f * s, kCtrls[i].pad, {146, 248, 194, 255}, true);
+            }
+
+            const float f_y = rty + 10.0f * rh + 10.0f * s;
+            const float f_h = cy + ch - f_y - 12.0f * s;
+            const float f_w = std::min(cw, f_h * (16.0f / 9.0f));
+            draw_framed_image(p, 3, rx + (cw - f_w) * 0.5f, f_y, f_w, f_h, s,
+                              p.has_live_race ? "Live Race Preview" : "Cruis'n USA Preview");
+        }
     }
 };
 

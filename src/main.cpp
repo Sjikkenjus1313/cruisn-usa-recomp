@@ -2350,8 +2350,90 @@ static void apply_menu_secret_unlocks(uint8_t* rdram) {
 }
 
 extern "C" void hle_submit_frame(uint8_t* rdram, recomp_context* ctx) {
-    while (qol::g_menu_open.load(std::memory_order_acquire) && g_running) {
-        SDL_Delay(10);
+    if (qol::g_menu_open.load(std::memory_order_acquire) && g_running) {
+        stage99z4_audio_set_paused(true);
+        bool jukebox_took_over = false;
+        bool audio_unpaused = false;
+        int32_t saved_song = -1;
+        auto next_tick = std::chrono::steady_clock::now();
+
+        auto call_music = [&](void (*fn)(uint8_t*, recomp_context*), int32_t arg0) {
+            if (!stage92b_armed()) return;
+            recomp_context jctx = *ctx;
+            jctx.f_odd = &jctx.f0.u32h;
+            jctx.r29 = S32((uint32_t)ctx->r29 - 0x40u);
+            jctx.r4 = arg0;
+            fn(rdram, &jctx);
+        };
+
+        while (qol::g_menu_open.load(std::memory_order_acquire) && g_running) {
+            const bool jb_open = qol::g_jukebox.active.load(std::memory_order_acquire);
+            if (!jb_open) {
+                if (audio_unpaused) {
+                    if (jukebox_took_over && qol::g_jukebox.playing.load(std::memory_order_relaxed)) {
+                        call_music(func_8011F894, 0);
+                        qol::g_jukebox.playing.store(false, std::memory_order_relaxed);
+                        qol::g_jukebox.playing_idx.store(-1, std::memory_order_relaxed);
+                    }
+                    stage99z4_audio_set_paused(true);
+                    audio_unpaused = false;
+                }
+                SDL_Delay(8);
+                continue;
+            }
+
+            int cmd = qol::g_jukebox.pending_cmd.exchange(0, std::memory_order_acq_rel);
+            if (cmd == 1 && stage92b_armed()) {
+                int idx = std::clamp(qol::g_jukebox.pending_idx.load(std::memory_order_relaxed), 0, qol::kJukeboxTrackCount - 1);
+                int seq_id = qol::kJukeboxTracks[idx].seq_id;
+                if (!jukebox_took_over) {
+                    saved_song = MEM_W(0, 0x801625E4u);
+                    jukebox_took_over = true;
+                }
+                call_music(func_8011F83C, seq_id);
+                call_music(func_8011F780, 0);
+                qol::g_jukebox.playing_idx.store(idx, std::memory_order_relaxed);
+                qol::g_jukebox.playing.store(true, std::memory_order_relaxed);
+                if (!audio_unpaused) {
+                    stage99z4_audio_set_paused(false);
+                    audio_unpaused = true;
+                    next_tick = std::chrono::steady_clock::now();
+                }
+            } else if (cmd == 2 && stage92b_armed()) {
+                call_music(func_8011F894, 0);
+                qol::g_jukebox.playing.store(false, std::memory_order_relaxed);
+                qol::g_jukebox.playing_idx.store(-1, std::memory_order_relaxed);
+            }
+
+            if (audio_unpaused && stage92b_armed()) {
+                auto now = std::chrono::steady_clock::now();
+                if (now >= next_tick) {
+                    call_music(func_8011F780, 0);
+                    stage92b_pump(rdram, ctx);
+                    next_tick += std::chrono::microseconds(16667);
+                    if (now - next_tick > std::chrono::milliseconds(60)) {
+                        next_tick = now + std::chrono::microseconds(16667);
+                    }
+                } else {
+                    SDL_Delay(2);
+                }
+            } else {
+                SDL_Delay(8);
+            }
+        }
+
+        if (!g_running) { stage99z4_audio_close(); exit(0); }
+
+        if (jukebox_took_over && stage92b_armed()) {
+            call_music(func_8011F894, 0);
+            if (saved_song >= 159 && saved_song <= 172) {
+                call_music(func_8011F83C, saved_song);
+                call_music(func_8011F780, 0);
+            }
+            qol::g_jukebox.playing.store(false, std::memory_order_relaxed);
+            qol::g_jukebox.playing_idx.store(-1, std::memory_order_relaxed);
+        }
+        stage99z4_audio_set_paused(false);
     }
     if (!g_running) { stage99z4_audio_close(); exit(0); }
     apply_menu_secret_unlocks(rdram);
@@ -3040,12 +3122,20 @@ int main(int argc, char** argv) {
     SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
     SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 24);
 
-    const int init_w = (qol::g_settings.aspect_mode == qol::ASPECT_16_9) ? 1280 : 960;
-    const int init_h = 720;
-    Uint32 win_flags = SDL_WINDOW_SHOWN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_OPENGL | SDL_WINDOW_ALLOW_HIGHDPI;
-    if (qol::g_settings.fullscreen) win_flags |= SDL_WINDOW_FULLSCREEN_DESKTOP;
+    int init_w = (qol::g_settings.aspect_mode == qol::ASPECT_16_9) ? 1280 : 960;
+    int init_h = 720;
+    const bool menu_shot_mode = (std::getenv("CW_MENU_SHOT") != nullptr);
+    if (const char* ew = std::getenv("CW_WIN_W")) init_w = std::clamp(std::atoi(ew), 320, 3840);
+    if (const char* eh = std::getenv("CW_WIN_H")) init_h = std::clamp(std::atoi(eh), 240, 2160);
+    Uint32 win_flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_OPENGL | SDL_WINDOW_ALLOW_HIGHDPI;
+    if (menu_shot_mode) {
+        win_flags |= SDL_WINDOW_HIDDEN;
+    } else {
+        win_flags |= SDL_WINDOW_SHOWN;
+        if (qol::g_settings.fullscreen) win_flags |= SDL_WINDOW_FULLSCREEN_DESKTOP;
+    }
 
-    SDL_Window* window = SDL_CreateWindow("Cruis'n USA Recomp (Esc/F1: Settings | Alt+Enter: Fullscreen)",
+    SDL_Window* window = SDL_CreateWindow("Cruis'n USA Recomp v1.1.0",
         SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, init_w, init_h, win_flags);
     if(!window)return release_startup_error("SDL_CreateWindow",SDL_GetError());
     {
@@ -3140,12 +3230,21 @@ int main(int argc, char** argv) {
                        event.type == SDL_JOYDEVICEADDED || event.type == SDL_JOYDEVICEREMOVED) {
                 open_best_pad();
             } else if (event.type == SDL_KEYDOWN) {
-                bool handled = qol::g_menu.handle_key(event.key.keysym.sym, (SDL_Keymod)event.key.keysym.mod, qol::g_settings, window);
-                if (!handled && !event.key.repeat &&
-                    (event.key.keysym.sym == SDLK_TAB || event.key.keysym.sym == SDLK_LSHIFT || event.key.keysym.sym == SDLK_RSHIFT)) {
-                    int hs = g_menu_hint_screen.load(std::memory_order_relaxed);
-                    if (hs == 1 && qol::g_settings.unlock_secret_cars) g_secret_cars_page.store(!g_secret_cars_page.load(std::memory_order_relaxed), std::memory_order_relaxed);
-                    else if (hs == 2 && qol::g_settings.unlock_tracks) g_secret_tracks_page.store(!g_secret_tracks_page.load(std::memory_order_relaxed), std::memory_order_relaxed);
+                if (!event.key.repeat && event.key.keysym.sym == SDLK_F12) {
+                    int sw = 0, sh = 0;
+                    SDL_GL_GetDrawableSize(window, &sw, &sh);
+                    std::string p = "screenshot_" + std::to_string(frame_count) + ".bmp";
+                    gl_renderer.save_window_screenshot_bmp(p, sw, sh);
+                    std::printf("[Screenshot] Saved %s\n", p.c_str());
+                    std::fflush(stdout);
+                } else {
+                    bool handled = qol::g_menu.handle_key(event.key.keysym.sym, (SDL_Keymod)event.key.keysym.mod, qol::g_settings, window);
+                    if (!handled && !event.key.repeat &&
+                        (event.key.keysym.sym == SDLK_TAB || event.key.keysym.sym == SDLK_LSHIFT || event.key.keysym.sym == SDLK_RSHIFT)) {
+                        int hs = g_menu_hint_screen.load(std::memory_order_relaxed);
+                        if (hs == 1 && qol::g_settings.unlock_secret_cars) g_secret_cars_page.store(!g_secret_cars_page.load(std::memory_order_relaxed), std::memory_order_relaxed);
+                        else if (hs == 2 && qol::g_settings.unlock_tracks) g_secret_tracks_page.store(!g_secret_tracks_page.load(std::memory_order_relaxed), std::memory_order_relaxed);
+                    }
                 }
             }
         }
@@ -3159,7 +3258,9 @@ int main(int argc, char** argv) {
         }
         const bool menu_active = qol::g_menu_open.load(std::memory_order_acquire);
         if (menu_active != prev_menu_active) {
-            stage99z4_audio_set_paused(menu_active);
+            if (!menu_active || !qol::g_jukebox.active.load(std::memory_order_acquire)) {
+                stage99z4_audio_set_paused(menu_active);
+            }
             prev_menu_active = menu_active;
         }
 
@@ -3378,10 +3479,8 @@ int main(int argc, char** argv) {
         }
 
         gl_renderer.begin_ui();
-        auto fill_cb = [&](int x, int y, int w, int h, uint8_t r, uint8_t g, uint8_t b, uint8_t a) {
-            gl_renderer.ui_fill_rect(x, y, w, h, r, g, b, a);
-        };
-        if (qol::g_settings.show_fps) {
+        auto painter = gl_renderer.make_ui_painter();
+        if (qol::g_settings.show_fps && !menu_active) {
             static uint32_t fps_last = 0, fps_frames = 0, fps_val = 0;
             ++fps_frames;
             uint32_t now_ms = SDL_GetTicks();
@@ -3390,16 +3489,26 @@ int main(int argc, char** argv) {
                 fps_frames = 0;
                 fps_last = now_ms;
             }
+            const float sc = std::clamp(std::min(win_w / 1280.0f, win_h / 720.0f), 0.7f, 4.0f);
             char badge[96];
             const char* mode_tag = (qol::g_settings.fps_mode == qol::FPS_SMOOTH_60) ? "60FPS" : "30FPS";
             std::snprintf(badge, sizeof(badge), "%u FPS  %dx%d  %s", fps_val, fb_w, fb_h, mode_tag);
-            fill_cb(8, 8, (int)std::strlen(badge) * 12 + 12, 22, 0, 0, 0, 150);
-            qol::draw_text_cb(fill_cb, 14, 12, 2, badge, SDL_Color{255, 230, 80, 255});
+            float fsz = 15.0f * sc;
+            float tw = painter.measure_text(fsz, badge);
+            float bw = tw + 18.0f * sc;
+            float bh = fsz + 10.0f * sc;
+            float bx = static_cast<float>(win_w) - bw - 14.0f * sc;
+            float by = 12.0f * sc;
+            painter.grad_rect(bx, by, bw, bh,
+                              {48, 16, 36, 215}, {28, 12, 34, 215},
+                              {14, 8, 22, 232}, {22, 10, 26, 232});
+            painter.fill_rect(bx, by, bw, std::max(1.0f, 1.5f * sc), {255, 212, 86, 235});
+            painter.text(bx + 9.0f * sc, by + 4.5f * sc, fsz, badge, {255, 232, 112, 255}, true);
         }
         if (!menu_active) {
             const int hs = g_menu_hint_screen.load(std::memory_order_relaxed);
             if (hs == 1 || hs == 2) {
-                const int sc = std::clamp(win_h / 420, 1, 4);
+                const float sc = std::clamp(std::min(win_w / 1280.0f, win_h / 720.0f), 0.65f, 4.0f);
                 const bool active_sec = (hs == 1)
                     ? (qol::g_settings.unlock_secret_cars && g_secret_cars_page.load(std::memory_order_relaxed))
                     : (qol::g_settings.unlock_tracks && g_secret_tracks_page.load(std::memory_order_relaxed));
@@ -3409,30 +3518,71 @@ int main(int argc, char** argv) {
                     const bool sec = qol::g_settings.unlock_secret_cars;
                     if (sec && active_sec) {
                         msg = upg
-                            ? "[SECRET: ATV/SCHOOL BUS/POLICE]  UP/DN:SPEED+PAINT  TAB/LB:NORMAL"
-                            : "[SECRET VEHICLES: SLOTS 1-3 = ATV/SCHOOL BUS/POLICE]  TAB/LB:NORMAL";
+                            ? "[SECRET: ATV / SCHOOL BUS / POLICE]   UP/DN: Speed + Paint   TAB/LB: Normal"
+                            : "[SECRET VEHICLES: ATV / SCHOOL BUS / POLICE]   TAB/LB: Normal";
                     } else if (sec && upg) {
-                        msg = "UP/DN: FASTER CARS + PAINT   TAB/LB: SECRET VEHICLES (ATV/BUS/POLICE)";
+                        msg = "UP/DN: Faster Cars + Paint (LV 1-4)   |   TAB/LB: Secret Vehicles (ATV/Bus/Police)";
                     } else if (sec) {
-                        msg = "TAB / LB: SWITCH TO SECRET VEHICLES (ATV / SCHOOL BUS / POLICE CAR)";
+                        msg = "TAB / LB: Switch to Secret Vehicles (ATV / School Bus / Police Car)";
                     } else {
-                        msg = "UP / DOWN: SELECT FASTER CAR UPGRADES & PAINT COLORS (LV 1-4)";
+                        msg = "UP / DOWN: Select Faster Car Upgrades & Paint Colors (LV 1-4)";
                     }
                 } else {
                     msg = active_sec
-                        ? "[SECRET: GOLDEN GATE/SAN FRAN/INDIANA/WASH DC]  TAB/LB: NORMAL TRACKS"
-                        : "ALL 14 TRACKS UNLOCKED!  TAB/LB: SECRET TRACKS (GOLD GATE/SF/INDIANA/DC)";
+                        ? "[SECRET: Golden Gate / San Fran / Indiana / Wash D.C.]   TAB/LB: Normal Tracks"
+                        : "All 14 Tracks Unlocked!   TAB/LB: Secret Tracks (Golden Gate / SF / Indiana / D.C.)";
                 }
-                const int tw = (int)std::strlen(msg) * 6 * sc + 16 * sc;
-                const int th = 7 * sc + 10 * sc;
-                const int bx = std::max(4, (win_w - tw) / 2);
-                const int by = std::max(4, win_h - th - 6 * sc);
-                fill_cb(bx, by, std::min(tw, win_w - 8), th, active_sec ? 140 : 12, active_sec ? 32 : 24, active_sec ? 24 : 58, 205);
-                qol::draw_text_cb(fill_cb, bx + 8 * sc, by + 5 * sc, sc, msg, SDL_Color{255, 235, 95, 255});
+                const float fsz = 14.5f * sc;
+                const float tw = painter.measure_text(fsz, msg) + 26.0f * sc;
+                const float th = fsz + 14.0f * sc;
+                const float bx = std::max(6.0f, (static_cast<float>(win_w) - tw) * 0.5f);
+                const float by = std::max(6.0f, static_cast<float>(win_h) - th - 10.0f * sc);
+                qol::Color4 top_bg = active_sec ? qol::Color4{158, 28, 38, 228} : qol::Color4{32, 18, 52, 220};
+                qol::Color4 bot_bg = active_sec ? qol::Color4{86, 14, 26, 238}  : qol::Color4{14, 10, 30, 236};
+                painter.grad_rect(bx, by, std::min(tw, static_cast<float>(win_w) - 12.0f), th, top_bg, top_bg, bot_bg, bot_bg);
+                painter.fill_rect(bx, by, std::min(tw, static_cast<float>(win_w) - 12.0f), std::max(1.0f, 1.5f * sc), {255, 214, 88, 240});
+                painter.text(bx + 13.0f * sc, by + 6.5f * sc, fsz, msg, {255, 236, 118, 255}, true);
             }
         }
-        qol::g_menu.render_cb(fill_cb, win_w, win_h, qol::g_settings);
+        qol::g_menu.render(painter, win_w, win_h, qol::g_settings, SDL_GetTicks());
         gl_renderer.flush_ui(win_w, win_h);
+
+        if (menu_shot_mode && active_frame && frame_count >= 90) {
+            const char* sdir = std::getenv("CW_SHOT_DIR");
+            std::string shot_dir = sdir ? sdir : "/tmp/cusa_menu_shots";
+            std::filesystem::create_directories(shot_dir);
+            qol::g_menu_open.store(true, std::memory_order_release);
+            auto snap_page = [&](const char* fname, int pg, int ab_tab, bool jb_play) {
+                qol::g_menu.page = pg;
+                qol::g_menu.about_tab = ab_tab;
+                qol::g_jukebox.active.store(pg == qol::MenuState::kPageJukebox, std::memory_order_release);
+                if (jb_play) {
+                    qol::g_menu.jukebox_selected = 1; // Surfari Monster!
+                    qol::g_jukebox.request_play(1);
+                    SDL_Delay(220);
+                }
+                int fbw2 = 0, fbh2 = 0;
+                gl_renderer.render_frame(*active_frame, 1.0f, win_w, win_h, qol::g_settings, false, fbw2, fbh2);
+                gl_renderer.begin_ui();
+                auto pt = gl_renderer.make_ui_painter();
+                qol::g_menu.render(pt, win_w, win_h, qol::g_settings, 12345u);
+                gl_renderer.flush_ui(win_w, win_h);
+                std::string full = shot_dir + "/" + fname;
+                gl_renderer.save_window_screenshot_bmp(full, win_w, win_h);
+                std::printf("[MenuShot] Saved %s (%dx%d) playing=%d\n", full.c_str(), win_w, win_h,
+                            qol::g_jukebox.playing.load() ? 1 : 0);
+                std::fflush(stdout);
+            };
+            snap_page("menu_0_settings.bmp",    qol::MenuState::kPageSettings,    0, false);
+            snap_page("menu_1_unlockables.bmp", qol::MenuState::kPageUnlockables, 0, false);
+            snap_page("menu_2_jukebox.bmp",     qol::MenuState::kPageJukebox,     0, true);
+            snap_page("menu_3_about_0.bmp",     qol::MenuState::kPageAbout,       0, false);
+            snap_page("menu_3_about_1.bmp",     qol::MenuState::kPageAbout,       1, false);
+            snap_page("menu_3_about_2.bmp",     qol::MenuState::kPageAbout,       2, false);
+            snap_page("menu_3_about_3.bmp",     qol::MenuState::kPageAbout,       3, false);
+            qol::g_menu.close_menu();
+            g_running = false;
+        }
 
         SDL_GL_SwapWindow(window);
         stage96_fps.presented(stage96_serial, got_new_scene);
