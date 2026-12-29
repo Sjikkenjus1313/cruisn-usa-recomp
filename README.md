@@ -75,9 +75,9 @@ Saves (Controller Pak `.mpk` and cartridge EEPROM `.eep`) are stored automatical
 
 ## Roadmap — Toward the Cruis'n Trilogy Package
 
-- **Cruis'n USA `v1.0.0` (Released):** Plug-and-play Windows & Linux portable release, OpenGL 3.3 up to 4K UHD + 4× MSAA, Smooth 60 FPS, 16:9 Widescreen, 4× HD texture upscaling, dedicated save-safe Unlockables menu, full authentic audio & career saves.
-- **Cruis'n USA Community Updates:** Ongoing polish, controller improvements, and bug fixes driven by your feedback on [GitHub Issues](https://github.com/Sjikkenjus1313/cruisn-usa-recomp/issues).
-- **Cruis'n World (Starting Next):** Native PC static recompilation bringing the same 60 FPS, 4K, Widescreen, and QoL treatment to Cruis'n World.
+- **Cruis'n USA `v1.0.x` (Released):** Plug-and-play Windows & Linux portable release, OpenGL 3.3 up to 4K UHD + 4× MSAA, Smooth 60 FPS, 16:9 Widescreen, 4× HD texture upscaling, dedicated save-safe Unlockables menu, gamepad & USB joystick support, full authentic audio & career saves.
+- **Cruis'n USA `v1.1.0` (Planned):** **Playable Traffic / Opponent Vehicles** — unlock all 9 in-game traffic models (trucks, vans, sedans, coupes & color variants) as drivable vehicles, expanding the playable roster from 7 to **16 vehicles**, alongside community feedback fixes on [GitHub Issues](https://github.com/Sjikkenjus1313/cruisn-usa-recomp/issues).
+- **Cruis'n World (In Progress):** Native PC static recompilation bringing the same 60 FPS, 4K, Widescreen, and QoL treatment to Cruis'n World.
 - **Cruis'n Exotica (Planned):** Native PC static recompilation for Cruis'n Exotica.
 - **Long-Term Goal — Unified Cruis'n Trilogy Package:** All three games (**Cruis'n USA**, **Cruis'n World**, and **Cruis'n Exotica**) unified in a single launcher & package where you drop your legal ROMs into `rom/` and play any game seamlessly!
 
