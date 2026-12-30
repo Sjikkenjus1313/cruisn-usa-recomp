@@ -146,36 +146,60 @@ struct JukeboxTrack {
     const char* tag;
     const char* where;
     const char* style;
+    int duration_sec;
 };
 
 static constexpr int kJukeboxTrackCount = 13;
 inline constexpr JukeboxTrack kJukeboxTracks[kJukeboxTrackCount] = {
-    {159, "Cruis'n USA Theme",  "SEQ #159", "Title & Attract Screen",     "Iconic Arcade Anthem"},
-    {167, "Surfari Monster",    "SEQ #167", "Radio Ch. 1 (US 101 / West)","High-Energy Surf Rock"},
-    {169, "Redline Shuffle",    "SEQ #169", "Radio Ch. 2 (Midwest / City)","Driving Blues-Rock Shuffle"},
-    {163, "House Special",      "SEQ #163", "Radio Ch. 3 (LA / Chicago)", "90s Arcade Club House"},
-    {171, "Deadwood Ride",      "SEQ #171", "Radio Ch. 4 (Canyon / West)","Wild West Country-Rock"},
-    {170, "Tubular Surf",       "SEQ #170", "Radio Ch. 5 (California)",   "Pacific Coast Surf Guitar"},
-    {168, "Roadkill Jam",       "SEQ #168", "Radio Ch. 6 (Highway)",      "Full-Throttle Highway Rock"},
-    {161, "Bluegrass Boogie",   "SEQ #161", "Menus / Select & Radio Ch. 7","Upbeat Americana Bluegrass"},
-    {162, "Checkpoint Finish",  "SEQ #162", "Post-Race / Goal Results",   "High-Speed Victory Groove"},
-    {160, "Continue / Buy-In",  "SEQ #160", "Continue / High Score Card", "Arcade Countdown Beat"},
-    {164, "Trophy Fanfare",     "SEQ #164", "Stage Victory Celebration",  "Short Podium Fanfare"},
-    {165, "White House Ending", "SEQ #165", "Washington D.C. / Credits",  "Grand Coast-to-Coast Finale"},
-    {172, "Time Up / Game Over","SEQ #172", "Race Timeout / Finish",      "Classic Arcade Outro"},
+    {159, "Cruis'n USA Theme",  "SEQ #159", "Title & Attract Screen",     "Iconic Arcade Anthem",       105},
+    {167, "Surfari Monster",    "SEQ #167", "Radio Ch. 1 (US 101 / West)","High-Energy Surf Rock",      135},
+    {169, "Redline Shuffle",    "SEQ #169", "Radio Ch. 2 (Midwest / City)","Driving Blues-Rock Shuffle",135},
+    {163, "House Special",      "SEQ #163", "Radio Ch. 3 (LA / Chicago)", "90s Arcade Club House",      130},
+    {171, "Deadwood Ride",      "SEQ #171", "Radio Ch. 4 (Canyon / West)","Wild West Country-Rock",     130},
+    {170, "Tubular Surf",       "SEQ #170", "Radio Ch. 5 (California)",   "Pacific Coast Surf Guitar",  135},
+    {168, "Roadkill Jam",       "SEQ #168", "Radio Ch. 6 (Highway)",      "Full-Throttle Highway Rock", 135},
+    {161, "Bluegrass Boogie",   "SEQ #161", "Menus / Select & Radio Ch. 7","Upbeat Americana Bluegrass",120},
+    {162, "Checkpoint Finish",  "SEQ #162", "Post-Race / Goal Results",   "High-Speed Victory Groove",   75},
+    {160, "Continue / Buy-In",  "SEQ #160", "Continue / High Score Card", "Arcade Countdown Beat",       45},
+    {164, "Trophy Fanfare",     "SEQ #164", "Stage Victory Celebration",  "Short Podium Fanfare",        20},
+    {165, "White House Ending", "SEQ #165", "Washington D.C. / Credits",  "Grand Coast-to-Coast Finale",115},
+    {172, "Time Up / Game Over","SEQ #172", "Race Timeout / Finish",      "Classic Arcade Outro",        18},
 };
 
 struct JukeboxState {
     std::atomic<bool> active{false};
     std::atomic<bool> playing{false};
+    std::atomic<bool> album_mode{true};         // true = Playable Album (auto-next), false = Repeat Track
     std::atomic<int> playing_idx{-1};
-    std::atomic<int> pending_cmd{0};    // 0=none, 1=play track index, 2=stop
+    std::atomic<int> pending_cmd{0};            // 0=none, 1=play track index, 2=stop
     std::atomic<int> pending_idx{0};
+    std::atomic<uint32_t> elapsed_ms{0};
+    std::atomic<uint32_t> duration_ms{135000};
+    std::atomic<int> auto_sync_idx{-1};
+
+    static uint32_t effective_track_duration_ms(int idx) {
+        if (const char* env = std::getenv("CW_JUKEBOX_TEST_SEC")) {
+            int sec = std::atoi(env);
+            if (sec >= 1 && sec <= 300) return static_cast<uint32_t>(sec) * 1000u;
+        }
+        int clamped = std::clamp(idx, 0, kJukeboxTrackCount - 1);
+        return static_cast<uint32_t>(kJukeboxTracks[clamped].duration_sec) * 1000u;
+    }
 
     void request_play(int idx) {
         int clamped = std::clamp(idx, 0, kJukeboxTrackCount - 1);
         pending_idx.store(clamped, std::memory_order_relaxed);
         pending_cmd.store(1, std::memory_order_release);
+    }
+
+    void request_play_album(int start_idx = 0) {
+        album_mode.store(true, std::memory_order_relaxed);
+        request_play(start_idx);
+    }
+
+    void toggle_album_mode() {
+        bool cur = album_mode.load(std::memory_order_relaxed);
+        album_mode.store(!cur, std::memory_order_relaxed);
     }
 
     void request_stop() {
@@ -282,7 +306,7 @@ struct MenuState {
     int page = kPageSettings;
     int selected = 0;
     int unlock_selected = 0;
-    int jukebox_selected = 0;
+    mutable int jukebox_selected = 0;
     int about_tab = 0;
     uint32_t last_pad_nav_ms = 0;
     bool prev_toggle_btn = false;
@@ -480,6 +504,8 @@ struct MenuState {
             if (key == SDLK_LEFT || key == SDLK_a) { adjust(-1, s, win); return true; }
             if (key == SDLK_RIGHT || key == SDLK_d){ adjust(+1, s, win); return true; }
             if (key == SDLK_RETURN || key == SDLK_SPACE) { g_jukebox.request_play(jukebox_selected); return true; }
+            if (key == SDLK_p)                     { jukebox_selected = 0; g_jukebox.request_play_album(0); return true; }
+            if (key == SDLK_m || key == SDLK_r)    { g_jukebox.toggle_album_mode(); return true; }
             if (key == SDLK_s || key == SDLK_x)    { g_jukebox.request_stop(); return true; }
             if (key == SDLK_BACKSPACE)             { set_page(kPageSettings); return true; }
             if (key == SDLK_q)                     { g_quit_requested.store(true, std::memory_order_release); return true; }
@@ -511,7 +537,7 @@ struct MenuState {
     }
 
     void handle_pad_nav(bool up, bool dn, bool lf, bool rt, bool lb, bool rb,
-                        bool btn_a, bool btn_b, bool btn_x, Settings& s, SDL_Window* win) {
+                        bool btn_a, bool btn_b, bool btn_x, bool btn_y, Settings& s, SDL_Window* win) {
         uint32_t now = SDL_GetTicks();
         if (now - last_pad_nav_ms < 160u) return;
 
@@ -530,6 +556,7 @@ struct MenuState {
             else if (lf) { adjust(-1, s, win); last_pad_nav_ms = now; }
             else if (rt) { adjust(+1, s, win); last_pad_nav_ms = now; }
             else if (btn_a) { g_jukebox.request_play(jukebox_selected); last_pad_nav_ms = now; }
+            else if (btn_y) { g_jukebox.toggle_album_mode(); last_pad_nav_ms = now; }
             else if (btn_x) { g_jukebox.request_stop(); last_pad_nav_ms = now; }
             else if (btn_b) { set_page(kPageSettings); last_pad_nav_ms = now; }
             return;
@@ -577,6 +604,7 @@ struct MenuState {
             SDL_GameControllerGetButton(ctrl, SDL_CONTROLLER_BUTTON_A) != 0,
             SDL_GameControllerGetButton(ctrl, SDL_CONTROLLER_BUTTON_B) != 0,
             SDL_GameControllerGetButton(ctrl, SDL_CONTROLLER_BUTTON_X) != 0,
+            SDL_GameControllerGetButton(ctrl, SDL_CONTROLLER_BUTTON_Y) != 0,
             s, win);
     }
 
@@ -605,7 +633,7 @@ struct MenuState {
             (hat & SDL_HAT_LEFT) != 0 || lx < -16000,
             (hat & SDL_HAT_RIGHT) != 0 || lx > 16000,
             jbtn(4), jbtn(5),
-            jbtn(0), jbtn(1), jbtn(2),
+            jbtn(0), jbtn(1), jbtn(2), jbtn(3),
             s, win);
     }
 
@@ -746,7 +774,7 @@ struct MenuState {
         p.text(ico_x + ico_sz + 14.0f * s, iy + 11.0f * s, 28.0f * s, "CRUIS'N USA",
                {255, 232, 112, 255}, true);
         p.text(ico_x + ico_sz + 15.0f * s, iy + 43.0f * s, 13.0f * s,
-               "N64 STATIC RECOMPILATION  v1.1.0   |   PAUSED",
+               "N64 STATIC RECOMPILATION  v1.1.1   |   PAUSED",
                {124, 234, 255, 255}, true);
 
         // Top-Right 4 Navigation Tab Pills
@@ -800,7 +828,7 @@ struct MenuState {
 
         const char* hint = "Arrows: Navigate/Change   Enter: Select   Tab / LB-RB: Switch Section   F11: Fullscreen   F1/Esc: Resume   Q: Quit";
         if (page == kPageJukebox) {
-            hint = "Up/Down: Choose Track   Enter/Space: Play   S/X: Stop   Left/Right: Prev/Next   Tab: Switch Section   Esc: Back";
+            hint = "Up/Down: Track   Enter: Play   P: Play Album   M/R: Album/Repeat   Left/Right: Skip   S/X: Stop   Esc: Back";
         } else if (page == kPageAbout) {
             hint = "Left/Right or 1-4: Switch About Tab   Tab / LB-RB: Switch Section   Backspace/Esc: Back to Settings";
         } else if (page == kPageUnlockables) {
@@ -1042,20 +1070,28 @@ private:
     }
 
     // ------------------------------------------------------------------------
-    // PAGE 2: AUTHENTIC CRUIS'N USA N64 MUSIC PLAYER (JUKEBOX)
+    // PAGE 2: AUTHENTIC CRUIS'N USA N64 PLAYABLE ALBUM JUKEBOX
     // ------------------------------------------------------------------------
     void render_jukebox_page(const UiPainter& p, float bx, float by, float bw, float bh,
                              float s, uint32_t ticks_ms) const {
+        int synced = g_jukebox.auto_sync_idx.exchange(-1, std::memory_order_acq_rel);
+        if (synced >= 0 && synced < kJukeboxTrackCount) {
+            jukebox_selected = synced;
+        }
+
         const float left_w = bw * 0.56f;
         const float right_x = bx + left_w + 16.0f * s;
         const float right_w = bw - left_w - 16.0f * s;
 
         const bool is_playing = g_jukebox.playing.load(std::memory_order_relaxed);
+        const bool is_album   = g_jukebox.album_mode.load(std::memory_order_relaxed);
         const int playing_idx = g_jukebox.playing_idx.load(std::memory_order_relaxed);
+        const uint32_t el_ms  = g_jukebox.elapsed_ms.load(std::memory_order_relaxed);
+        const uint32_t dur_ms = std::max<uint32_t>(1000u, g_jukebox.duration_ms.load(std::memory_order_relaxed));
 
-        // Left: 13-Track Interactive Playlist
+        // Left: 13-Track Interactive Album Playlist
         draw_chrome_card(p, bx, by, left_w, bh, s);
-        p.text(bx + 16.0f * s, by + 11.0f * s, 15.0f * s, "OFFICIAL N64 SOUNDTRACK  (13 TRACKS)",
+        p.text(bx + 16.0f * s, by + 11.0f * s, 14.5f * s, "OFFICIAL N64 SOUNDTRACK ALBUM  (13 TRACKS)",
                {255, 224, 102, 255}, true);
         p.fill_rect(bx + 14.0f * s, by + 33.0f * s, left_w - 28.0f * s, std::max(1.0f, s), {214, 128, 118, 145});
 
@@ -1088,11 +1124,16 @@ private:
             float ty = ry + (row_h - fsz) * 0.5f - 1.0f * s;
             p.text(bx + 18.0f * s, ty, fsz, num, ncol, !sel);
             p.text(bx + 66.0f * s, ty, fsz, kJukeboxTracks[i].title, tcol, !sel);
-            float sw = p.measure_text(12.0f * s, kJukeboxTracks[i].where);
-            p.text(bx + left_w - 20.0f * s - sw, ty + 1.0f * s, 12.0f * s, kJukeboxTracks[i].where, scol, !sel);
+            char dur_tag[48];
+            std::snprintf(dur_tag, sizeof(dur_tag), "%s  %d:%02d",
+                          kJukeboxTracks[i].where,
+                          kJukeboxTracks[i].duration_sec / 60,
+                          kJukeboxTracks[i].duration_sec % 60);
+            float sw = p.measure_text(11.5f * s, dur_tag);
+            p.text(bx + left_w - 18.0f * s - sw, ty + 1.5f * s, 11.5f * s, dur_tag, scol, !sel);
         }
 
-        // Right: 3D Metallic Chrome Car-Stereo Jukebox Deck
+        // Right: 3D Metallic Chrome Car-Stereo Album Deck
         draw_chrome_card(p, right_x, by, right_w, bh, s);
         const float img_w = right_w - 24.0f * s;
         const float img_h = img_w * (9.0f / 16.0f);
@@ -1100,9 +1141,9 @@ private:
                           "Live Authentic N64 SSEQ Car Radio Synth");
 
         const float lcd_x = right_x + 12.0f * s;
-        const float lcd_y = by + img_h + 22.0f * s;
+        const float lcd_y = by + img_h + 16.0f * s;
         const float lcd_w = right_w - 24.0f * s;
-        const float lcd_h = 114.0f * s;
+        const float lcd_h = 142.0f * s;
         draw_bevel_box(p, lcd_x, lcd_y, lcd_w, lcd_h, std::max(1.5f, 1.8f * s),
                        {12, 8, 22, 252}, {22, 12, 32, 252},
                        {48, 26, 46, 255}, {232, 168, 146, 180});
@@ -1111,27 +1152,74 @@ private:
                              ? playing_idx : jukebox_selected;
         const auto& tr = kJukeboxTracks[show_idx];
 
-        p.text(lcd_x + 12.0f * s, lcd_y + 10.0f * s, 12.0f * s,
-               is_playing ? "NOW PLAYING  [LIVE N64 SSEQ - 22 kHz STEREO]"
-                          : "SELECTED TRACK  [PRESS ENTER / SPACE TO PLAY]",
+        p.text(lcd_x + 12.0f * s, lcd_y + 9.0f * s, 11.5f * s,
+               is_playing ? "NOW PLAYING  [N64 SSEQ]"
+                          : "READY  [ENTER: PLAY / P: ALBUM]",
                is_playing ? Color4{96, 255, 178, 255} : Color4{255, 206, 92, 255}, true);
+
+        const char* mode_lbl = is_album ? "ALBUM: AUTO-NEXT" : "MODE: REPEAT 1";
+        float mw = p.measure_text(10.5f * s, mode_lbl) + 16.0f * s;
+        float mh = 18.0f * s;
+        float mx = lcd_x + lcd_w - mw - 10.0f * s;
+        float my = lcd_y + 7.0f * s;
+        draw_bevel_box(p, mx, my, mw, mh, std::max(1.0f, s),
+                       is_album ? Color4{186, 42, 54, 245} : Color4{154, 92, 24, 245},
+                       is_album ? Color4{112, 20, 34, 250} : Color4{94, 52, 14, 250},
+                       is_album ? Color4{255, 196, 122, 210} : Color4{255, 224, 120, 210},
+                       {22, 8, 16, 220});
+        p.text(mx + 8.0f * s, my + 3.0f * s, 10.5f * s, mode_lbl, {255, 255, 255, 255}, true);
 
         char hdr[96];
         std::snprintf(hdr, sizeof(hdr), "%02d. %s", show_idx + 1, tr.title);
-        p.text(lcd_x + 12.0f * s, lcd_y + 32.0f * s, 21.0f * s, hdr, {255, 232, 118, 255}, true);
+        p.text(lcd_x + 12.0f * s, lcd_y + 30.0f * s, 20.0f * s, hdr, {255, 232, 118, 255}, true);
 
         char meta1[128];
         std::snprintf(meta1, sizeof(meta1), "Heard In: %s  (%s)", tr.where, tr.tag);
-        p.text(lcd_x + 12.0f * s, lcd_y + 64.0f * s, 12.5f * s, meta1, {120, 234, 255, 255}, true);
+        p.text(lcd_x + 12.0f * s, lcd_y + 58.0f * s, 12.0f * s, meta1, {120, 234, 255, 255}, true);
         char meta2[128];
         std::snprintf(meta2, sizeof(meta2), "Style: %s", tr.style);
-        p.text(lcd_x + 12.0f * s, lcd_y + 85.0f * s, 12.5f * s, meta2, {236, 218, 214, 255}, true);
+        p.text(lcd_x + 12.0f * s, lcd_y + 77.0f * s, 12.0f * s, meta2, {236, 218, 214, 255}, true);
+
+        // Album Track Progress Bar + Time + Up Next
+        const float pb_x = lcd_x + 12.0f * s;
+        const float pb_y = lcd_y + 100.0f * s;
+        const float pb_w = lcd_w - 24.0f * s;
+        const float pb_h = 9.0f * s;
+        draw_bevel_box(p, pb_x, pb_y, pb_w, pb_h, std::max(1.0f, s),
+                       {16, 8, 26, 250}, {28, 12, 36, 250},
+                       {72, 36, 56, 220}, {218, 152, 138, 150});
+        const uint32_t show_dur_ms = is_playing ? dur_ms : static_cast<uint32_t>(tr.duration_sec) * 1000u;
+        const uint32_t show_el_ms  = is_playing ? std::min(el_ms, show_dur_ms) : 0u;
+        float frac = (show_dur_ms > 0) ? std::clamp(static_cast<float>(show_el_ms) / static_cast<float>(show_dur_ms), 0.0f, 1.0f) : 0.0f;
+        if (frac > 0.002f) {
+            float fw = std::max(3.0f * s, (pb_w - 2.0f * s) * frac);
+            p.grad_rect(pb_x + 1.0f * s, pb_y + 1.0f * s, fw, pb_h - 2.0f * s,
+                        {255, 112, 72, 255}, {255, 220, 88, 255},
+                        {204, 42, 54, 255}, {226, 146, 36, 255});
+        }
+
+        char tbuf[48];
+        uint32_t el_s = show_el_ms / 1000u;
+        uint32_t du_s = show_dur_ms / 1000u;
+        std::snprintf(tbuf, sizeof(tbuf), "%u:%02u / %u:%02u", el_s / 60u, el_s % 60u, du_s / 60u, du_s % 60u);
+        p.text(pb_x, pb_y + 14.0f * s, 11.5f * s, tbuf, {244, 224, 218, 255}, true);
+
+        char nbuf[96];
+        if (is_album) {
+            int nxt = (show_idx + 1) % kJukeboxTrackCount;
+            std::snprintf(nbuf, sizeof(nbuf), "UP NEXT: %02d. %s", nxt + 1, kJukeboxTracks[nxt].title);
+        } else {
+            std::snprintf(nbuf, sizeof(nbuf), "REPEAT: LOOPING TRACK #%02d", show_idx + 1);
+        }
+        float nw = p.measure_text(11.5f * s, nbuf);
+        p.text(pb_x + pb_w - nw, pb_y + 14.0f * s, 11.5f * s, nbuf,
+               is_album ? Color4{128, 238, 255, 255} : Color4{255, 218, 116, 255}, true);
 
         // Animated 24-Band Sunset-Chrome LED Spectrum Equalizer
         const float eq_x = lcd_x;
-        const float eq_y = lcd_y + lcd_h + 12.0f * s;
+        const float eq_y = lcd_y + lcd_h + 10.0f * s;
         const float eq_w = lcd_w;
-        const float eq_h = 74.0f * s;
+        const float eq_h = 56.0f * s;
         draw_bevel_box(p, eq_x, eq_y, eq_w, eq_h, std::max(1.0f, 1.4f * s),
                        {12, 7, 20, 250}, {22, 11, 28, 252},
                        {68, 34, 52, 225}, {214, 152, 138, 165});
@@ -1140,7 +1228,7 @@ private:
         const float pad_eq = 10.0f * s;
         const float gap_eq = 3.0f * s;
         const float bar_w = (eq_w - 2.0f * pad_eq - (kBars - 1) * gap_eq) / static_cast<float>(kBars);
-        const float max_bh = eq_h - 18.0f * s;
+        const float max_bh = eq_h - 14.0f * s;
         const float tsec = static_cast<float>(ticks_ms) * 0.001f;
         for (int b = 0; b < kBars; ++b) {
             float bx_bar = eq_x + pad_eq + b * (bar_w + gap_eq);
@@ -1152,7 +1240,7 @@ private:
                 level = std::clamp((0.46f + 0.32f * f1 + 0.22f * f2) * env, 0.14f, 0.98f);
             }
             float bh_bar = max_bh * level;
-            float by_bar = eq_y + eq_h - 9.0f * s - bh_bar;
+            float by_bar = eq_y + eq_h - 7.0f * s - bh_bar;
             Color4 top_c = (level > 0.76f) ? Color4{255, 62, 76, 255}
                          : (level > 0.48f) ? Color4{255, 206, 58, 255}
                          : Color4{56, 232, 255, 255};
@@ -1161,8 +1249,8 @@ private:
             p.fill_rect(bx_bar, by_bar, bar_w, std::max(1.5f, 2.2f * s), {255, 250, 232, 235});
         }
 
-        const float cy = eq_y + eq_h + 11.0f * s;
-        const char* jb_ctrl = "ENTER: Play   |   S / X: Stop   |   LEFT / RIGHT: Prev / Next";
+        const float cy = eq_y + eq_h + 9.0f * s;
+        const char* jb_ctrl = "ENTER: Play  |  P: Album  |  M: Mode  |  L/R: Skip  |  S: Stop";
         float jcw = p.measure_text(11.5f * s, jb_ctrl);
         p.text(eq_x + (eq_w - jcw) * 0.5f, cy, 11.5f * s, jb_ctrl,
                {240, 220, 214, 255}, true);
@@ -1231,7 +1319,7 @@ private:
                 "Italia P69) plus 3 secret rides (ATV Buggy, School Bus, Police Car) -",
                 "each with 4 unlockable speed & custom paint upgrade tiers (LV 1-4).",
                 "",
-                "THIS STATIC RECOMPILATION (v1.1.0):",
+                "THIS STATIC RECOMPILATION (v1.1.1):",
                 "A native C++ / OpenGL 3.3 Core recompilation delivering 16:9 widescreen,",
                 "4K UHD, 4x MSAA, 60 FPS smooth motion, live SSEQ audio & full saves!",
             };

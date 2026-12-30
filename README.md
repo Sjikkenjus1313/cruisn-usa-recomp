@@ -1,4 +1,4 @@
-# Cruis'n USA Recomp (v1.1.0)
+# Cruis'n USA Recomp (v1.1.1)
 
 An unofficial native PC static recompilation of **Cruis'n USA** (Nintendo 64, USA Rev 2 / v1.2) for **Windows (x64)** and **Linux (x64)** — built with [N64Recomp](https://github.com/N64Recomp/N64Recomp), OpenGL 3.3 Core, SDL2, and Mupen64Plus RSP-HLE audio.
 
@@ -16,8 +16,8 @@ An unofficial native PC static recompilation of **Cruis'n USA** (Nintendo 64, US
 ## Quick Start (Plug & Play — No Compiling Required!)
 
 1. Download the portable archive for your OS from [GitHub Releases](https://github.com/Sjikkenjus1313/cruisn-usa-recomp/releases/latest):
-   - **Windows (x64):** `cruisn-usa-recomp-v1.1.0-windows-x64.zip`
-   - **Linux (x64):** `cruisn-usa-recomp-v1.1.0-linux-x64.tar.gz`
+   - **Windows (x64):** `cruisn-usa-recomp-v1.1.1-windows-x64.zip`
+   - **Linux (x64):** `cruisn-usa-recomp-v1.1.1-linux-x64.tar.gz`
 2. Extract the archive anywhere on your PC.
 3. Copy your own **legally obtained** **Cruis'n USA (USA) (Rev 2 / v1.2)** ROM into the **`rom/`** folder inside the extracted directory:
    - Supports **`.z64`**, **`.v64`**, and **`.n64`** automatically (any filename — byte order is detected automatically!).
@@ -31,13 +31,13 @@ Saves (Controller Pak `.mpk` and cartridge EEPROM `.eep`) are stored automatical
 
 ---
 
-## Highlights (v1.1.0)
+## Highlights (v1.1.1)
 
 - **3D Metallic Americana Sunset & Chrome Menu with 4K SDF Fonts (`Esc` / `F1`):**
   - Custom Cruis'n USA-themed cherry-red, brushed bumper-chrome, California sunset gold, and Route 66 turquoise 3D UI rendered with GPU **Signed Distance Field (SDF) fonts** that stay razor-sharp all the way to **4K UHD**.
   - Launches in borderless **Fullscreen** by default (`F11` / `Alt+Enter` to toggle), with a custom multi-resolution Cruis'n USA icon embedded in `CruisnUSA.exe` and the window titlebar/taskbar.
-- **Live Authentic 13-Track Music Player / Jukebox (`Esc / F1 → MUSIC PLAYER`):**
-  - Play all **13 official N64 soundtrack & radio tracks** (*Cruis'n USA Theme*, *Surfari Monster*, *Redline Shuffle*, *House Special*, *Deadwood Ride*, *Tubular Surf*, *Roadkill Jam*, *Bluegrass Boogie*, *Checkpoint Finish*, *Continue / Buy-In*, *Trophy Fanfare*, *White House Ending*, *Time Up / Game Over*) live via the game's real WMS SSEQ sound engine (`22047 Hz` stereo) with an animated **24-band metallic equalizer** — seamlessly resuming your race music on exit.
+- **Playable Album 13-Track Music Player / Jukebox (`Esc / F1 → MUSIC PLAYER`):**
+  - Play all **13 official N64 soundtrack & radio tracks** (*Cruis'n USA Theme*, *Surfari Monster*, *Redline Shuffle*, *House Special*, *Deadwood Ride*, *Tubular Surf*, *Roadkill Jam*, *Bluegrass Boogie*, *Checkpoint Finish*, *Continue / Buy-In*, *Trophy Fanfare*, *White House Ending*, *Time Up / Game Over*) continuously as a **Playable Album** with automatic track-to-track progression (`ALBUM: AUTO-NEXT` or `REPEAT 1` via `M`/`R` or Gamepad `Y`, `P` to play album from Track #01), live track progress bar, "Up Next" preview, and an animated **24-band metallic equalizer** — seamlessly resuming your race music on exit.
 - **Illustrated `ABOUT THE GAME` Encyclopedia (`Esc / F1 → ABOUT GAME`):**
   - 4 illustrated tabs with framed showcase artwork and auto-captured live gameplay screenshots covering **Overview & Coast-to-Coast Tour**, **Soundtrack & Radio**, **1994 Arcade vs. 1996 N64 vs. Recomp v1.1.0 Differences**, and **Driving Instructions & Controls**.
 - **Native OpenGL 3.3 Core Renderer (Up to 4K UHD & HiDPI):**

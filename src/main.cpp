@@ -2355,6 +2355,9 @@ extern "C" void hle_submit_frame(uint8_t* rdram, recomp_context* ctx) {
         bool jukebox_took_over = false;
         bool audio_unpaused = false;
         int32_t saved_song = -1;
+        int cur_track_idx = -1;
+        uint32_t cur_dur_ms = 135000u;
+        auto track_start_tp = std::chrono::steady_clock::now();
         auto next_tick = std::chrono::steady_clock::now();
 
         auto call_music = [&](void (*fn)(uint8_t*, recomp_context*), int32_t arg0) {
@@ -2366,6 +2369,39 @@ extern "C" void hle_submit_frame(uint8_t* rdram, recomp_context* ctx) {
             fn(rdram, &jctx);
         };
 
+        auto start_track = [&](int idx, bool is_auto_advance) {
+            if (!stage92b_armed()) return;
+            idx = std::clamp(idx, 0, qol::kJukeboxTrackCount - 1);
+            int seq_id = qol::kJukeboxTracks[idx].seq_id;
+            if (!jukebox_took_over) {
+                saved_song = MEM_W(0, 0x801625E4u);
+                jukebox_took_over = true;
+            }
+            call_music(func_8011F83C, seq_id);
+            call_music(func_8011F780, 0);
+            cur_track_idx = idx;
+            cur_dur_ms = qol::JukeboxState::effective_track_duration_ms(idx);
+            track_start_tp = std::chrono::steady_clock::now();
+            qol::g_jukebox.playing_idx.store(idx, std::memory_order_relaxed);
+            qol::g_jukebox.duration_ms.store(cur_dur_ms, std::memory_order_relaxed);
+            qol::g_jukebox.elapsed_ms.store(0u, std::memory_order_relaxed);
+            qol::g_jukebox.playing.store(true, std::memory_order_relaxed);
+            if (is_auto_advance) {
+                qol::g_jukebox.auto_sync_idx.store(idx, std::memory_order_release);
+            }
+            if (!audio_unpaused) {
+                stage99z4_audio_set_paused(false);
+                audio_unpaused = true;
+                next_tick = std::chrono::steady_clock::now();
+            }
+            std::fprintf(stderr, "[Jukebox] %s #%02d: %s (seq=%d, dur=%us, mode=%s)\n",
+                         is_auto_advance ? "Auto-Next" : "Playing",
+                         idx + 1, qol::kJukeboxTracks[idx].title, seq_id,
+                         cur_dur_ms / 1000u,
+                         qol::g_jukebox.album_mode.load(std::memory_order_relaxed) ? "ALBUM" : "REPEAT");
+            std::fflush(stderr);
+        };
+
         while (qol::g_menu_open.load(std::memory_order_acquire) && g_running) {
             const bool jb_open = qol::g_jukebox.active.load(std::memory_order_acquire);
             if (!jb_open) {
@@ -2374,7 +2410,9 @@ extern "C" void hle_submit_frame(uint8_t* rdram, recomp_context* ctx) {
                         call_music(func_8011F894, 0);
                         qol::g_jukebox.playing.store(false, std::memory_order_relaxed);
                         qol::g_jukebox.playing_idx.store(-1, std::memory_order_relaxed);
+                        qol::g_jukebox.elapsed_ms.store(0u, std::memory_order_relaxed);
                     }
+                    cur_track_idx = -1;
                     stage99z4_audio_set_paused(true);
                     audio_unpaused = false;
                 }
@@ -2384,29 +2422,31 @@ extern "C" void hle_submit_frame(uint8_t* rdram, recomp_context* ctx) {
 
             int cmd = qol::g_jukebox.pending_cmd.exchange(0, std::memory_order_acq_rel);
             if (cmd == 1 && stage92b_armed()) {
-                int idx = std::clamp(qol::g_jukebox.pending_idx.load(std::memory_order_relaxed), 0, qol::kJukeboxTrackCount - 1);
-                int seq_id = qol::kJukeboxTracks[idx].seq_id;
-                if (!jukebox_took_over) {
-                    saved_song = MEM_W(0, 0x801625E4u);
-                    jukebox_took_over = true;
-                }
-                call_music(func_8011F83C, seq_id);
-                call_music(func_8011F780, 0);
-                qol::g_jukebox.playing_idx.store(idx, std::memory_order_relaxed);
-                qol::g_jukebox.playing.store(true, std::memory_order_relaxed);
-                if (!audio_unpaused) {
-                    stage99z4_audio_set_paused(false);
-                    audio_unpaused = true;
-                    next_tick = std::chrono::steady_clock::now();
-                }
+                start_track(qol::g_jukebox.pending_idx.load(std::memory_order_relaxed), false);
             } else if (cmd == 2 && stage92b_armed()) {
                 call_music(func_8011F894, 0);
                 qol::g_jukebox.playing.store(false, std::memory_order_relaxed);
                 qol::g_jukebox.playing_idx.store(-1, std::memory_order_relaxed);
+                qol::g_jukebox.elapsed_ms.store(0u, std::memory_order_relaxed);
+                cur_track_idx = -1;
             }
 
             if (audio_unpaused && stage92b_armed()) {
                 auto now = std::chrono::steady_clock::now();
+                if (cur_track_idx >= 0 && qol::g_jukebox.playing.load(std::memory_order_relaxed)) {
+                    uint32_t el_ms = static_cast<uint32_t>(
+                        std::chrono::duration_cast<std::chrono::milliseconds>(now - track_start_tp).count());
+                    qol::g_jukebox.elapsed_ms.store(el_ms, std::memory_order_relaxed);
+                    if (el_ms >= cur_dur_ms) {
+                        if (qol::g_jukebox.album_mode.load(std::memory_order_relaxed)) {
+                            int next_idx = (cur_track_idx + 1) % qol::kJukeboxTrackCount;
+                            start_track(next_idx, true);
+                        } else {
+                            track_start_tp = now;
+                            qol::g_jukebox.elapsed_ms.store(0u, std::memory_order_relaxed);
+                        }
+                    }
+                }
                 if (now >= next_tick) {
                     call_music(func_8011F780, 0);
                     stage92b_pump(rdram, ctx);
@@ -2432,6 +2472,7 @@ extern "C" void hle_submit_frame(uint8_t* rdram, recomp_context* ctx) {
             }
             qol::g_jukebox.playing.store(false, std::memory_order_relaxed);
             qol::g_jukebox.playing_idx.store(-1, std::memory_order_relaxed);
+            qol::g_jukebox.elapsed_ms.store(0u, std::memory_order_relaxed);
         }
         stage99z4_audio_set_paused(false);
     }
@@ -3125,17 +3166,18 @@ int main(int argc, char** argv) {
     int init_w = (qol::g_settings.aspect_mode == qol::ASPECT_16_9) ? 1280 : 960;
     int init_h = 720;
     const bool menu_shot_mode = (std::getenv("CW_MENU_SHOT") != nullptr);
+    const bool jb_autotest_env = (std::getenv("CW_JUKEBOX_AUTOTEST") != nullptr);
     if (const char* ew = std::getenv("CW_WIN_W")) init_w = std::clamp(std::atoi(ew), 320, 3840);
     if (const char* eh = std::getenv("CW_WIN_H")) init_h = std::clamp(std::atoi(eh), 240, 2160);
     Uint32 win_flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_OPENGL | SDL_WINDOW_ALLOW_HIGHDPI;
-    if (menu_shot_mode) {
+    if (menu_shot_mode || jb_autotest_env) {
         win_flags |= SDL_WINDOW_HIDDEN;
     } else {
         win_flags |= SDL_WINDOW_SHOWN;
         if (qol::g_settings.fullscreen) win_flags |= SDL_WINDOW_FULLSCREEN_DESKTOP;
     }
 
-    SDL_Window* window = SDL_CreateWindow("Cruis'n USA Recomp v1.1.0",
+    SDL_Window* window = SDL_CreateWindow("Cruis'n USA Recomp v1.1.1",
         SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, init_w, init_h, win_flags);
     if(!window)return release_startup_error("SDL_CreateWindow",SDL_GetError());
     {
@@ -3546,6 +3588,47 @@ int main(int argc, char** argv) {
         }
         qol::g_menu.render(painter, win_w, win_h, qol::g_settings, SDL_GetTicks());
         gl_renderer.flush_ui(win_w, win_h);
+
+        static const bool jb_autotest_mode = (std::getenv("CW_JUKEBOX_AUTOTEST") != nullptr);
+        static bool jb_autotest_started = false;
+        static auto jb_autotest_tp = std::chrono::steady_clock::now();
+        if (jb_autotest_mode && !jb_autotest_started && active_frame && stage92b_armed() && frame_count >= 90) {
+            jb_autotest_started = true;
+            jb_autotest_tp = std::chrono::steady_clock::now();
+            qol::g_menu.page = qol::MenuState::kPageJukebox;
+            qol::g_menu.jukebox_selected = 1; // Surfari Monster!
+            qol::g_jukebox.active.store(true, std::memory_order_release);
+            qol::g_menu_open.store(true, std::memory_order_release);
+            qol::g_jukebox.request_play_album(1);
+            std::fprintf(stderr, "[JukeboxTest] Opened ESC Jukebox & started Playable Album at track #02\n");
+            std::fflush(stderr);
+        }
+        if (jb_autotest_mode && jb_autotest_started) {
+            auto jb_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::steady_clock::now() - jb_autotest_tp).count();
+            if (jb_ms >= 8500) {
+                const char* sdir = std::getenv("CW_SHOT_DIR");
+                std::string shot_dir = sdir ? sdir : "/tmp/cusa_jb_shots";
+                std::filesystem::create_directories(shot_dir);
+                if (active_frame) {
+                    int fbw2 = 0, fbh2 = 0;
+                    gl_renderer.render_frame(*active_frame, 1.0f, win_w, win_h, qol::g_settings, false, fbw2, fbh2);
+                    gl_renderer.begin_ui();
+                    auto pt = gl_renderer.make_ui_painter();
+                    qol::g_menu.render(pt, win_w, win_h, qol::g_settings, 12345u);
+                    gl_renderer.flush_ui(win_w, win_h);
+                    std::string full = shot_dir + "/jukebox_album.bmp";
+                    gl_renderer.save_window_screenshot_bmp(full, win_w, win_h);
+                    std::printf("[JukeboxTest] Saved %s (playing_idx=%d, elapsed_ms=%u)\n",
+                                full.c_str(),
+                                qol::g_jukebox.playing_idx.load(),
+                                qol::g_jukebox.elapsed_ms.load());
+                    std::fflush(stdout);
+                }
+                qol::g_menu.close_menu();
+                g_running = false;
+            }
+        }
 
         if (menu_shot_mode && active_frame && frame_count >= 90) {
             const char* sdir = std::getenv("CW_SHOT_DIR");
